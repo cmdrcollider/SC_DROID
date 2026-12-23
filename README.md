@@ -20,7 +20,7 @@ Requirements
 Setup
 -----
 1. Install SC_DROID Relay on the Windows PC.
-2. Transfer sc_droid_<version>.apk to the Android device and install it. Android
+2. Transfer sc_droid_[version].apk to the Android device and install it. Android
    may ask you to allow installation from the app used to open the APK.
 3. Connect the PC and Android device to the same trusted local network. Guest
    Wi-Fi and client isolation can prevent devices from connecting.
