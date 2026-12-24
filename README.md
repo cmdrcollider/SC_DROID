@@ -1,3 +1,5 @@
+<img width="1980" height="1311" alt="Screenshot 2026-12-24 153518" src="https://github.com/user-attachments/assets/d11a6259-c056-453e-8368-a00ababfb10d" />
+
 SC_DROID - Windows relay and Android app
 ========================================
 
