@@ -14,11 +14,6 @@ Package contents
 - Windows relay app to allow local network discovery and connection, from the
   android app to the game telemetry.
 
-Requirements
-------------
-- Install Visual C++ v14 Redistributable on the Windows PC:
-  https://aka.ms/vc14/vc_redist.x64.exe
-
 Setup
 -----
 1. Install SC_DROID Relay on the Windows PC.

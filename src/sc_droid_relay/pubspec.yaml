@@ -1,0 +1,21 @@
+name: sc_droid_relay
+description: Windows telemetry relay for SC_DROID.
+publish_to: 'none'
+version: 0.0.2+1
+
+environment:
+  sdk: ^3.14.3
+
+dependencies:
+  flutter:
+    sdk: flutter
+  bonsoir: ^7.1.6
+  material_ui: ^1.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
