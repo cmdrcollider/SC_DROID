@@ -75,6 +75,45 @@ void main() {
     },
   );
 
+  test('ignores and does not modify settings in the deprecated folder', () async {
+    final oldFile = File(
+      '${directory.path}${Platform.pathSeparator}scdroid'
+      '${Platform.pathSeparator}settings.ini',
+    );
+    const original = '[Connection]\nManualHostIp=192.168.1.12\n'
+        '[Authentication]\nPassphrase=old-secret\n';
+    await oldFile.parent.create();
+    await oldFile.writeAsString(original);
+    final current = SettingsService.forTestingLocalAppData(
+      localAppData: directory.path,
+      secureStorage: storage,
+    );
+    expect(await current.get('Connection', 'ManualHostIp'), isNull);
+    expect(await current.get('Authentication', 'Passphrase'), isNull);
+    expect(await current.file.exists(), isFalse);
+    await current.set('Connection', 'ManualHostPort', '2943');
+    expect(
+      current.file.path,
+      '${directory.path}${Platform.pathSeparator}sc_droid'
+      '${Platform.pathSeparator}settings.ini',
+    );
+    expect(await current.get('Connection', 'ManualHostPort'), '2943');
+    expect(await current.get('Connection', 'ManualHostIp'), isNull);
+    expect(storage.value, isNull);
+    expect(await oldFile.readAsString(), original);
+  });
+
+  test('default Windows settings path uses sc_droid', () {
+    if (!Platform.isWindows) return;
+    final root = Platform.environment['LOCALAPPDATA'];
+    if (root == null || root.isEmpty) return;
+    expect(
+      SettingsService().file.path,
+      '$root${Platform.pathSeparator}sc_droid'
+      '${Platform.pathSeparator}settings.ini',
+    );
+  });
+
   test('migrates the plaintext without changing other settings', () async {
     await file.writeAsString(
       '; keep this comment\r\n'

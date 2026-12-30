@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
 
+enum RelayTrayIconState { normal, error, connected }
+
 class RelayTray {
   RelayTray({required this.onExitRequested, required this.onError});
 
@@ -39,6 +41,12 @@ class RelayTray {
   Future<void> show() => _channel.invokeMethod<void>('show');
 
   Future<void> minimize() => _channel.invokeMethod<void>('minimize');
+
+  Future<void> setIconState(RelayTrayIconState state) =>
+      _channel.invokeMethod<void>('setIconState', state.name);
+
+  Future<void> setClientAddresses(List<String> addresses) =>
+      _channel.invokeMethod<void>('setClientAddresses', addresses);
 
   Future<void> quit() => _channel.invokeMethod<void>('quit');
 

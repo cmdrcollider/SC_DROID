@@ -1,5 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../dashboard_weapon_settings.dart';
+import '../dashboard_emotes.dart';
+import 'dashboard_control_catalog.dart';
+import 'systems_dashboard_panel.dart';
+
 enum DashboardWidgetKind {
   gauge,
   metric,
@@ -29,6 +34,31 @@ class DashboardControlMetadata {
 }
 
 const dashboardControlMetadata = <String, DashboardControlMetadata>{
+  'weapon-settings-status': DashboardControlMetadata(
+    name: 'Weapon Settings Status',
+    kind: DashboardWidgetKind.status,
+    icon: Icons.tune,
+  ),
+  'countermeasure-decoy': DashboardControlMetadata(
+    name: 'Decoy Count',
+    kind: DashboardWidgetKind.metric,
+    icon: Icons.scatter_plot,
+  ),
+  'countermeasure-noise': DashboardControlMetadata(
+    name: 'Noise Count',
+    kind: DashboardWidgetKind.metric,
+    icon: Icons.scatter_plot,
+  ),
+  'contract-deadline': DashboardControlMetadata(
+    name: 'Contract Deadline',
+    kind: DashboardWidgetKind.text,
+    icon: Icons.schedule,
+  ),
+  'contract-progress': DashboardControlMetadata(
+    name: 'Contract Progress',
+    kind: DashboardWidgetKind.text,
+    icon: Icons.task_alt,
+  ),
   'health': DashboardControlMetadata(
     name: 'Health',
     kind: DashboardWidgetKind.gauge,
@@ -491,6 +521,12 @@ const dashboardControlMetadata = <String, DashboardControlMetadata>{
     unit: 'fps',
     max: 144,
   ),
+  'debug-server-fps': DashboardControlMetadata(
+    name: 'Server Frame Rate',
+    kind: DashboardWidgetKind.metric,
+    icon: Icons.speed,
+    unit: 'fps',
+  ),
   'debug-frame-time': DashboardControlMetadata(
     name: 'Frame Time',
     kind: DashboardWidgetKind.metric,
@@ -518,6 +554,49 @@ const dashboardControlMetadata = <String, DashboardControlMetadata>{
 };
 
 DashboardControlMetadata metadataFor(String controlId) {
+  final emote = dashboardEmoteActionName(controlId);
+  if (emote != null) {
+    return DashboardControlMetadata(
+      name: 'Emote: ${dashboardEmoteLabel(emote)}',
+      kind: DashboardWidgetKind.action,
+      icon: Icons.emoji_emotions,
+    );
+  }
+  if (controlId == dashboardEmoteCollectionId) {
+    return const DashboardControlMetadata(
+      name: 'All Player Emotes',
+      kind: DashboardWidgetKind.collection,
+      icon: Icons.emoji_emotions,
+    );
+  }
+  final weapon = dashboardWeaponSettings[controlId];
+  if (weapon != null) {
+    return DashboardControlMetadata(
+      name: weapon.label,
+      kind: DashboardWidgetKind.boolean,
+      icon: weapon.icon,
+    );
+  }
+  final system = systemsDashboardControls[controlId];
+  if (system != null) {
+    return DashboardControlMetadata(
+      name: system.name,
+      kind: controlId == 'system-shield-graphic'
+          ? DashboardWidgetKind.collection
+          : controlId == 'system-master'
+          ? DashboardWidgetKind.status
+          : DashboardWidgetKind.gauge,
+      icon: system.icon,
+    );
+  }
+  final command = dashboardFlightCommands[controlId];
+  if (command != null) {
+    return DashboardControlMetadata(
+      name: command,
+      kind: DashboardWidgetKind.action,
+      icon: Icons.gamepad,
+    );
+  }
   return dashboardControlMetadata[controlId] ??
       DashboardControlMetadata(
         name: controlId.replaceAll('_', ' ').replaceAll('-', ' '),

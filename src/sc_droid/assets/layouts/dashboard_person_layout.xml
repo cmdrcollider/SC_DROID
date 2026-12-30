@@ -1,0 +1,39 @@
+<?xml version="1.0"?>
+<dashboard framePadding="2" frameMargin="2" fillVertical="true">
+  <header columns="24">
+    <control id="debug-ping" column="22" row="0" columnSpan="2" rowSpan="1"/>
+    <control id="debug-server-fps" column="20" row="0" columnSpan="2" rowSpan="1"/>
+    <control id="game-mode" column="15" row="0" columnSpan="5" rowSpan="1"/>
+    <control id="game-state" column="10" row="0" columnSpan="5" rowSpan="1"/>
+    <control id="actor-player-name" column="0" row="0" columnSpan="5" rowSpan="1"/>
+    <control id="actor-uec" column="5" row="0" columnSpan="5" rowSpan="1"/>
+  </header>
+  <canvas columns="48" frameCoordinates="relative">
+    <control id="location" frame="actor-location" frameColumn="0" frameRow="0" column="0" row="6" columnSpan="16" rowSpan="1"/>
+    <control id="health" frame="bio-env" frameColumn="0" frameRow="0" column="0" row="0" columnSpan="4" rowSpan="2"/>
+    <control id="ambient_radiation_rate" frame="bio-env" frameColumn="0" frameRow="4" column="0" row="4" columnSpan="4" rowSpan="2"/>
+    <control id="contract-title" frame="mission" frameColumn="0" frameRow="0" column="16" row="0" columnSpan="32" rowSpan="1"/>
+    <control id="contract-objective" frame="mission" frameColumn="0" frameRow="1" column="16" row="1" columnSpan="32" rowSpan="3"/>
+    <control id="jurisdiction" frame="actor-location" frameColumn="0" frameRow="1" column="0" row="7" columnSpan="16" rowSpan="1"/>
+    <control id="armistice_zone" frame="actor-location" frameColumn="0" frameRow="2" column="0" row="8" columnSpan="16" rowSpan="1"/>
+    <control id="heart_rate" frame="bio-env" frameColumn="0" frameRow="2" column="0" row="2" columnSpan="4" rowSpan="2"/>
+    <control id="oxygen" frame="bio-env" frameColumn="4" frameRow="0" column="4" row="0" columnSpan="4" rowSpan="2"/>
+    <control id="thirst" frame="bio-env" frameColumn="8" frameRow="0" column="8" row="0" columnSpan="4" rowSpan="2"/>
+    <control id="hunger" frame="bio-env" frameColumn="12" frameRow="0" column="12" row="0" columnSpan="4" rowSpan="2"/>
+    <control id="external_temperature" frame="bio-env" frameColumn="12" frameRow="2" column="12" row="2" columnSpan="4" rowSpan="2"/>
+    <control id="body_temperature" frame="bio-env" frameColumn="8" frameRow="2" column="8" row="2" columnSpan="4" rowSpan="2"/>
+    <control id="intoxication_level" frame="bio-env" frameColumn="4" frameRow="2" column="4" row="2" columnSpan="4" rowSpan="2"/>
+    <control id="pressure" frame="bio-env" frameColumn="12" frameRow="4" column="12" row="4" columnSpan="4" rowSpan="2"/>
+    <control id="gravity" frame="bio-env" frameColumn="8" frameRow="4" column="8" row="4" columnSpan="4" rowSpan="2"/>
+    <control id="breathable_atmosphere" frame="bio-env" frameColumn="4" frameRow="4" column="4" row="4" columnSpan="4" rowSpan="2"/>
+    <control id="contract-giver" frame="mission" frameColumn="0" frameRow="4" column="16" row="4" columnSpan="21" rowSpan="1"/>
+    <control id="contract-progress" frame="mission" frameColumn="21" frameRow="4" column="37" row="4" columnSpan="11" rowSpan="1"/>
+    <control id="contract-deadline" frame="mission" frameColumn="0" frameRow="5" column="16" row="5" columnSpan="32" rowSpan="1"/>
+    <control id="actor-crime-stat" frame="actor-location" frameColumn="0" frameRow="3" column="0" row="9" columnSpan="16" rowSpan="2"/>
+    <control id="person-emotes" frame="frame-1798626805896010" frameColumn="0" frameRow="0" column="16" row="6" columnSpan="32" rowSpan="5"/>
+  </canvas>
+  <frame id="bio-env" title="BIO / ENV" column="0" row="0" columnSpan="16" rowSpan="6"/>
+  <frame id="actor-location" title="Location" column="0" row="6" columnSpan="16" rowSpan="5"/>
+  <frame id="mission" title="Mission" column="16" row="0" columnSpan="32" rowSpan="6"/>
+  <frame id="frame-1798626805896010" title="Actions" column="16" row="6" columnSpan="32" rowSpan="5"/>
+</dashboard>

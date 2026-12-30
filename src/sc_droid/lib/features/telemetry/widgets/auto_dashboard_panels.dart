@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show kPrimaryButton, kTouchSlop;
 import 'package:flutter/services.dart';
@@ -7,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../generated/sc/game/telemetry/v1/api.pb.dart';
 import '../../../generated/sc/game/telemetry/v1/types.pb.dart';
+import '../dashboard_weapon_settings.dart';
+import '../dashboard_widget_sizing.dart';
 import '../telemetry_formatters.dart';
 import 'dashboard_mode_switch.dart';
 import 'telemetry_vitals_widgets.dart';
@@ -26,6 +29,8 @@ TriggerableAction? _findAction(List<TriggerableAction> actions, String name) {
 mixin _AutoActionHandler<T extends StatefulWidget> on State<T> {
   String? _status;
   bool _busy = false;
+
+  void _reportActionFailure(String message) {}
 
   Future<void> _trigger(
     TriggerableAction action,
@@ -47,9 +52,14 @@ mixin _AutoActionHandler<T extends StatefulWidget> on State<T> {
         _status =
             '${telemetryEnumName(response.status)}${response.message.isEmpty ? '' : ': ${response.message}'}';
       });
+      if (response.status !=
+          TriggerGameActionStatus.TRIGGER_GAME_ACTION_STATUS_OK) {
+        _reportActionFailure(_status!);
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() => _status = 'Action failed: $error');
+      _reportActionFailure(_status!);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -62,11 +72,13 @@ class AutoStatusStrip extends StatelessWidget {
     required this.frame,
     required this.onModeChanged,
     required this.onOpenDesigner,
+    this.showModeControls = true,
   });
 
   final TelemetryStreamResponse frame;
   final ValueChanged<DashboardMode> onModeChanged;
   final VoidCallback? onOpenDesigner;
+  final bool showModeControls;
 
   @override
   Widget build(BuildContext context) {
@@ -86,7 +98,7 @@ class AutoStatusStrip extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final compact = constraints.maxWidth < 700;
+        final compact = showModeControls && constraints.maxWidth < 700;
         final metrics = Row(
           children: [
             Expanded(
@@ -163,8 +175,10 @@ class AutoStatusStrip extends StatelessWidget {
               : Row(
                   children: [
                     Expanded(child: metrics),
-                    const SizedBox(width: 12),
-                    controls,
+                    if (showModeControls) ...[
+                      const SizedBox(width: 12),
+                      controls,
+                    ],
                   ],
                 ),
         );
@@ -224,18 +238,29 @@ class AutoPanel extends StatelessWidget {
     required this.title,
     required this.icon,
     required this.child,
+    this.leading,
     this.trailing,
     this.shrinkWrap = false,
+    this.cockpitStyle = false,
+    this.showTitle = true,
+    this.minHeight = 0,
+    this.titleTooltip,
   });
 
   final String title;
   final IconData icon;
   final Widget child;
+  final Widget? leading;
   final Widget? trailing;
   final bool shrinkWrap;
+  final bool cockpitStyle;
+  final bool showTitle;
+  final double minHeight;
+  final String? titleTooltip;
 
   @override
   Widget build(BuildContext context) => Container(
+    constraints: BoxConstraints(minHeight: minHeight),
     padding: const EdgeInsets.all(8),
     decoration: BoxDecoration(
       color: CockpitPalette.of(context).panel,
@@ -246,29 +271,33 @@ class AutoPanel extends StatelessWidget {
       mainAxisSize: shrinkWrap ? MainAxisSize.min : MainAxisSize.max,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Icon(icon, size: 16, color: CockpitPalette.of(context).accent),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Tooltip(
-                message: title,
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: CockpitPalette.of(context).muted,
-                    fontSize: 9,
-                    fontWeight: FontWeight.w800,
+        if (showTitle) ...[
+          Row(
+            children: [
+              ?leading,
+              Icon(icon, size: 16, color: CockpitPalette.of(context).accent),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Tooltip(
+                  message: titleTooltip ?? (cockpitStyle ? '' : title),
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: CockpitPalette.of(context).muted,
+                      fontSize: cockpitStyle ? 10 : 9,
+                      letterSpacing: cockpitStyle ? 1.4 : null,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 ),
               ),
-            ),
-            ?trailing,
-          ],
-        ),
-        const SizedBox(height: 6),
+              ?trailing,
+            ],
+          ),
+          const SizedBox(height: 6),
+        ],
         if (shrinkWrap) child else Expanded(child: child),
       ],
     ),
@@ -289,24 +318,13 @@ class AutoIdentityPanel extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: TelemetryMetricTile(
-              icon: Icons.account_balance_wallet,
-              label: 'UEC',
-              value: state == null
-                  ? '--'
-                  : formatCredits(state.uecBalance.toString()),
-            ),
+            child: AutoIdentityControl(controlId: 'actor-uec', actor: actor),
           ),
           const SizedBox(width: 6),
           Expanded(
-            child: TelemetryMetricTile(
-              icon: Icons.gavel,
-              label: 'CRIMESTAT',
-              value: state?.crimeStat.toString() ?? '--',
-              color: (state?.crimeStat ?? 0) > 0
-                  ? const Color(0xFFEF5A67)
-                  : null,
-              alert: (state?.crimeStat ?? 0) > 0,
+            child: AutoIdentityControl(
+              controlId: 'actor-crime-stat',
+              actor: actor,
             ),
           ),
         ],
@@ -315,8 +333,67 @@ class AutoIdentityPanel extends StatelessWidget {
   }
 }
 
+class AutoIdentityControl extends StatelessWidget {
+  const AutoIdentityControl({
+    super.key,
+    required this.controlId,
+    required this.actor,
+  });
+
+  final String controlId;
+  final ActorFrame? actor;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = actor?.hasState() == true ? actor!.state : null;
+    return switch (controlId) {
+      'actor-uec' => TelemetryMetricTile(
+        icon: Icons.account_balance_wallet,
+        label: 'UEC',
+        value: state == null
+            ? '--'
+            : formatCredits(state.uecBalance.toString()),
+      ),
+      'actor-crime-stat' => TelemetryMetricTile(
+        icon: Icons.gavel,
+        label: 'CRIMESTAT',
+        value: state?.crimeStat.toString() ?? '--',
+        color: (state?.crimeStat ?? 0) > 0 ? const Color(0xFFEF5A67) : null,
+        alert: (state?.crimeStat ?? 0) > 0,
+      ),
+      _ => throw ArgumentError.value(controlId, 'controlId'),
+    };
+  }
+}
+
 class AutoLocationPanel extends StatelessWidget {
   const AutoLocationPanel({super.key, required this.actor});
+  final ActorFrame? actor;
+
+  @override
+  Widget build(BuildContext context) => AutoPanel(
+    title: 'LOCATION',
+    icon: Icons.location_on,
+    shrinkWrap: true,
+    child: SingleChildScrollView(
+      child: Column(
+        children: [
+          for (final id in ['location', 'jurisdiction', 'armistice_zone'])
+            AutoLocationControl(controlId: id, actor: actor),
+        ],
+      ),
+    ),
+  );
+}
+
+class AutoLocationControl extends StatelessWidget {
+  const AutoLocationControl({
+    super.key,
+    required this.controlId,
+    required this.actor,
+  });
+
+  final String controlId;
   final ActorFrame? actor;
 
   @override
@@ -325,40 +402,30 @@ class AutoLocationPanel extends StatelessWidget {
     final location = state?.hasLocation() == true ? state!.location : null;
     final names =
         location?.hierarchy
-            .map((item) => item.displayName)
+            .map((item) => item.displayName.trim())
             .where((name) => name.isNotEmpty)
             .join(' / ') ??
         '';
     final jurisdiction = location?.hasJurisdiction() == true
-        ? location!.jurisdiction.displayName
+        ? location!.jurisdiction.displayName.trim()
         : '';
-    return AutoPanel(
-      title: 'LOCATION',
-      icon: Icons.location_on,
-      shrinkWrap: true,
-      child: SingleChildScrollView(
-        child: Column(
-          children: [
-            _LocationRow(
-              label: 'LOCATION',
-              value: names.isEmpty ? '--' : names,
-            ),
-            _LocationRow(
-              label: 'JURISDICTION',
-              value: jurisdiction.isEmpty ? '--' : jurisdiction,
-            ),
-            _LocationRow(
-              label: 'ARMISTICE',
-              value: location == null
-                  ? '--'
-                  : location.armisticeZone
-                  ? 'ACTIVE'
-                  : 'INACTIVE',
-            ),
-          ],
-        ),
+    final (label, value) = switch (controlId) {
+      'location' => ('LOCATION', names.isEmpty ? '--' : names),
+      'jurisdiction' => (
+        'JURISDICTION',
+        jurisdiction.isEmpty ? '--' : jurisdiction,
       ),
-    );
+      'armistice_zone' => (
+        'ARMISTICE',
+        location == null
+            ? '--'
+            : location.armisticeZone
+            ? 'ACTIVE'
+            : 'INACTIVE',
+      ),
+      _ => throw ArgumentError.value(controlId, 'controlId'),
+    };
+    return AutoLocationRow(label: label, value: value);
   }
 }
 
@@ -370,6 +437,7 @@ class AutoWeaponsPanel extends StatefulWidget {
     this.loading = false,
     this.error,
     this.onTrigger,
+    this.controller,
   });
 
   final WeaponsFrame? weapons;
@@ -377,29 +445,84 @@ class AutoWeaponsPanel extends StatefulWidget {
   final bool loading;
   final String? error;
   final AutoActionCallback? onTrigger;
+  final WeaponSettingsController? controller;
 
   @override
   State<AutoWeaponsPanel> createState() => _AutoWeaponsPanelState();
 }
 
-class _AutoWeaponsPanelState extends State<AutoWeaponsPanel>
-    with AutomaticKeepAliveClientMixin {
+String _countermeasureAmount(
+  WeaponsFrame? weapons,
+  Countermeasures_CountermeasureType type,
+) {
+  final pods = weapons?.countermeasures.where((pod) => pod.type == type);
+  if (pods == null || pods.isEmpty) return '--';
+  return pods.fold<int>(0, (total, pod) => total + pod.amount).toString();
+}
+
+class AutoWeaponSummaryControl extends StatelessWidget {
+  const AutoWeaponSummaryControl({
+    super.key,
+    required this.controlId,
+    required this.weapons,
+  });
+
+  final String controlId;
+  final WeaponsFrame? weapons;
+
+  @override
+  Widget build(BuildContext context) {
+    final (label, value) = switch (controlId) {
+      'countermeasure-decoy' => (
+        'DECOY',
+        _countermeasureAmount(
+          weapons,
+          Countermeasures_CountermeasureType.COUNTERMEASURE_TYPE_DECOY,
+        ),
+      ),
+      'countermeasure-noise' => (
+        'NOISE',
+        _countermeasureAmount(
+          weapons,
+          Countermeasures_CountermeasureType.COUNTERMEASURE_TYPE_NOISE,
+        ),
+      ),
+      'weapon-settings-status' => (
+        'SETTINGS',
+        weapons?.hasSettings() == true ? 'AVAILABLE' : '--',
+      ),
+      _ => throw ArgumentError.value(controlId, 'controlId'),
+    };
+    return AutoLocationRow(label: label, value: value);
+  }
+}
+
+class WeaponSettingsController extends ChangeNotifier {
+  WeaponsSettings? _settings;
   bool _busy = false;
   String? _status;
   bool Function(WeaponsSettings)? _pendingValue;
   bool? _pendingTarget;
   Timer? _timeout;
+  bool _disposed = false;
 
-  @override
-  bool get wantKeepAlive => true;
-
-  WeaponsSettings? get _settings =>
-      widget.weapons?.hasSettings() == true ? widget.weapons!.settings : null;
+  WeaponsSettings? get settings => _settings;
+  String? get status => _status;
+  bool get busy => _busy || _pendingValue != null;
 
   bool get _pendingConfirmed =>
       _settings != null &&
       _pendingValue != null &&
       _pendingValue!(_settings!) == _pendingTarget;
+
+  void updateWeapons(WeaponsFrame? weapons) {
+    _settings = weapons?.hasSettings() == true ? weapons!.settings : null;
+    if (!_busy && _pendingConfirmed) {
+      _clearPending();
+      _status = 'Weapon setting updated';
+      notifyListeners();
+    }
+  }
 
   void _clearPending() {
     _timeout?.cancel();
@@ -408,92 +531,228 @@ class _AutoWeaponsPanelState extends State<AutoWeaponsPanel>
     _pendingTarget = null;
   }
 
-  @override
-  void didUpdateWidget(covariant AutoWeaponsPanel oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!_busy && _pendingConfirmed) {
-      _clearPending();
-      _status = 'Weapon setting updated';
-    }
-  }
-
-  @override
-  void dispose() {
-    _clearPending();
-    super.dispose();
-  }
-
-  void _showFailure(String message) {
-    ScaffoldMessenger.maybeOf(context)
-        ?.showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  Future<void> _setSetting(
-    TriggerableAction action,
-    bool Function(WeaponsSettings) read,
-    bool target,
-  ) async {
-    final onTrigger = widget.onTrigger;
-    if (_busy || _pendingValue != null || onTrigger == null) return;
-    setState(() {
-      _busy = true;
-      _pendingValue = read;
-      _pendingTarget = target;
-      _status = 'Sending ${action.actionName}...';
-    });
+  Future<void> setSetting({
+    required TriggerableAction action,
+    required WeaponSettingSpec setting,
+    required bool target,
+    required AutoActionCallback onTrigger,
+    required ValueChanged<String> onFailure,
+  }) async {
+    if (busy) return;
+    _busy = true;
+    _pendingValue = setting.read;
+    _pendingTarget = target;
+    _status = 'Sending ${action.actionName}...';
+    notifyListeners();
     try {
       final response = await onTrigger(action, 0);
-      if (!mounted) return;
+      if (_disposed) return;
       if (response.status !=
           TriggerGameActionStatus.TRIGGER_GAME_ACTION_STATUS_OK) {
         final message =
             '${action.actionName}: ${telemetryEnumName(response.status)}'
             '${response.message.isEmpty ? '' : ': ${response.message}'}';
-        setState(() {
+        _clearPending();
+        _status = message;
+        onFailure(message);
+      } else if (_pendingConfirmed) {
+        _clearPending();
+        _status = 'Weapon setting updated';
+      } else {
+        _status = 'Waiting for weapon telemetry...';
+        _timeout = Timer(const Duration(seconds: 20), () {
+          if (_disposed || _pendingValue == null) return;
+          const message = 'Weapon setting did not update; check telemetry.';
           _clearPending();
           _status = message;
-        });
-        _showFailure(message);
-      } else if (_pendingConfirmed) {
-        setState(() {
-          _clearPending();
-          _status = 'Weapon setting updated';
-        });
-      } else {
-        setState(() => _status = 'Waiting for weapon telemetry...');
-        _timeout = Timer(const Duration(seconds: 20), () {
-          if (!mounted || _pendingValue == null) return;
-          const message = 'Weapon setting did not update; check telemetry.';
-          setState(() {
-            _clearPending();
-            _status = message;
-          });
-          _showFailure(message);
+          notifyListeners();
+          onFailure(message);
         });
       }
     } catch (error) {
-      if (!mounted) return;
+      if (_disposed) return;
       final message = 'Weapon action failed: $error';
-      setState(() {
-        _clearPending();
-        _status = message;
-      });
-      _showFailure(message);
+      _clearPending();
+      _status = message;
+      onFailure(message);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (!_disposed) {
+        _busy = false;
+        notifyListeners();
+      }
     }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _clearPending();
+    super.dispose();
+  }
+}
+
+class WeaponSettingControl extends StatelessWidget {
+  const WeaponSettingControl({
+    super.key,
+    required this.controlId,
+    required this.controller,
+    required this.actions,
+    required this.loading,
+    required this.error,
+    required this.onTrigger,
+  });
+
+  final String controlId;
+  final WeaponSettingsController controller;
+  final List<TriggerableAction> actions;
+  final bool loading;
+  final String? error;
+  final AutoActionCallback? onTrigger;
+
+  @override
+  Widget build(BuildContext context) {
+    final setting = dashboardWeaponSettings[controlId];
+    if (setting == null) throw ArgumentError.value(controlId, 'controlId');
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, _) {
+        final settings = controller.settings;
+        final value = settings == null ? null : setting.read(settings);
+        final action = value == null
+            ? null
+            : _findAction(
+                actions,
+                value ? setting.disableAction : setting.enableAction,
+              );
+        final enabled =
+            action != null &&
+            onTrigger != null &&
+            !loading &&
+            error == null &&
+            !controller.busy;
+        final hint = error != null
+            ? 'Action list failed: $error'
+            : loading
+            ? 'Loading actions'
+            : controller.busy
+            ? controller.status
+            : action == null || onTrigger == null
+            ? 'Action unavailable'
+            : null;
+        final palette = CockpitPalette.of(context);
+        void change() => controller.setSetting(
+          action: action!,
+          setting: setting,
+          target: !value!,
+          onTrigger: onTrigger!,
+          onFailure: (message) {
+            if (context.mounted) {
+              ScaffoldMessenger.maybeOf(context)
+                  ?.showSnackBar(SnackBar(content: Text(message)));
+            }
+          },
+        );
+        return Tooltip(
+          excludeFromSemantics: true,
+          message: hint == null ? setting.label : '${setting.label}: $hint',
+          child: Semantics(
+            label: setting.label,
+            hint: hint,
+            toggled: value,
+            enabled: enabled,
+            onTap: enabled ? change : null,
+            child: ExcludeSemantics(
+              child: InkWell(
+                onTap: enabled ? change : null,
+                child: Container(
+                  height: dashboardWeaponSettingHeight,
+                  decoration: BoxDecoration(
+                    border: Border(bottom: BorderSide(color: palette.border)),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          setting.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: palette.telemetryColor(Colors.white),
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      if (value == null)
+                        Text('--', style: TextStyle(color: palette.muted))
+                      else
+                        Container(
+                          width: 38,
+                          height: 20,
+                          padding: const EdgeInsets.all(2),
+                          decoration: BoxDecoration(
+                            border: Border.all(
+                              color: enabled ? palette.accent : palette.muted,
+                            ),
+                          ),
+                          child: Align(
+                            alignment: value
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
+                            child: Container(
+                              width: 14,
+                              height: 14,
+                              color: enabled ? palette.accent : palette.muted,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _AutoWeaponsPanelState extends State<AutoWeaponsPanel>
+    with AutomaticKeepAliveClientMixin {
+  late WeaponSettingsController _controller;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = widget.controller ?? WeaponSettingsController();
+    _controller.updateWeapons(widget.weapons);
+  }
+
+  @override
+  void didUpdateWidget(covariant AutoWeaponsPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.controller != oldWidget.controller) {
+      if (oldWidget.controller == null) _controller.dispose();
+      _controller = widget.controller ?? WeaponSettingsController();
+    }
+    _controller.updateWeapons(widget.weapons);
+  }
+
+  @override
+  void dispose() {
+    if (widget.controller == null) _controller.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
     final weapons = widget.weapons;
-    String amount(Countermeasures_CountermeasureType type) {
-      final pods = weapons?.countermeasures.where((pod) => pod.type == type);
-      if (pods == null || pods.isEmpty) return '--';
-      return pods.fold<int>(0, (total, pod) => total + pod.amount).toString();
-    }
-
     return AutoPanel(
       title: 'WEAPONS',
       icon: Icons.gps_fixed,
@@ -505,7 +764,7 @@ class _AutoWeaponsPanelState extends State<AutoWeaponsPanel>
               children: [
                 Expanded(
                   child: Text(
-                    'DECOY ${amount(Countermeasures_CountermeasureType.COUNTERMEASURE_TYPE_DECOY)}',
+                    'DECOY ${_countermeasureAmount(weapons, Countermeasures_CountermeasureType.COUNTERMEASURE_TYPE_DECOY)}',
                     style: TextStyle(
                       color: CockpitPalette.of(context)
                           .telemetryColor(Colors.white),
@@ -517,7 +776,7 @@ class _AutoWeaponsPanelState extends State<AutoWeaponsPanel>
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'NOISE ${amount(Countermeasures_CountermeasureType.COUNTERMEASURE_TYPE_NOISE)}',
+                    'NOISE ${_countermeasureAmount(weapons, Countermeasures_CountermeasureType.COUNTERMEASURE_TYPE_NOISE)}',
                     style: TextStyle(
                       color: CockpitPalette.of(context)
                           .telemetryColor(Colors.white),
@@ -530,159 +789,27 @@ class _AutoWeaponsPanelState extends State<AutoWeaponsPanel>
             ),
             const SizedBox(height: 6),
             if (weapons?.presetName.trim().isNotEmpty == true)
-              _LocationRow(label: 'PRESET', value: weapons!.presetName.trim()),
-            if (_settings == null)
-              const _LocationRow(label: 'SETTINGS', value: '--')
+              AutoLocationRow(
+                label: 'PRESET',
+                value: weapons!.presetName.trim(),
+              ),
+            if (_controller.settings == null)
+              const AutoLocationRow(label: 'SETTINGS', value: '--')
             else
               LayoutBuilder(
                 builder: (context, constraints) => Wrap(
                   spacing: 8,
                   children: [
-                    for (final setting
-                        in <
-                          (
-                            String,
-                            bool Function(WeaponsSettings),
-                            String,
-                            String,
-                          )
-                        >[
-                          (
-                            'GIMBALS LOCKED',
-                            (s) => s.gimbalsLocked,
-                            'v_weapon_gimbals_state_set_locked',
-                            'v_weapon_gimbals_state_set_unlocked',
-                          ),
-                          (
-                            'STAGGERED FIRE',
-                            (s) => s.staggeredFire,
-                            'v_weapon_staggered_fire_on',
-                            'v_weapon_staggered_fire_off',
-                          ),
-                          (
-                            'MAGNIFIED UI',
-                            (s) => s.magnifiedUi,
-                            'v_weapon_ui_scale_on',
-                            'v_weapon_ui_scale_off',
-                          ),
-                          (
-                            'SHOW PRECISION LINES',
-                            (s) => s.precisionLines,
-                            'v_weapon_pip_prec_line_on',
-                            'v_weapon_pip_prec_line_off',
-                          ),
-                          (
-                            'SHOW LAG PIPS',
-                            (s) => s.useLagPips,
-                            'v_weapon_pip_set_lag',
-                            'v_weapon_pip_set_lead',
-                          ),
-                          (
-                            'SINGLE PIP',
-                            (s) => s.useSinglePips,
-                            'v_weapon_pip_combination_type_set_single',
-                            'v_weapon_pip_combination_type_set_combined_weapon_group',
-                          ),
-                          (
-                            'FADE PIPS',
-                            (s) => s.useFadingPips,
-                            'v_weapon_pip_fade_on',
-                            'v_weapon_pip_fade_off',
-                          ),
-                        ])
+                    for (final id in dashboardWeaponSettings.keys)
                       SizedBox(
                         width: (constraints.maxWidth - 8) / 2,
-                        child: Builder(
-                          builder: (context) {
-                            final value = setting.$2(_settings!);
-                            final action = _findAction(
-                              widget.actions,
-                              value ? setting.$4 : setting.$3,
-                            );
-                            final enabled =
-                                action != null &&
-                                widget.onTrigger != null &&
-                                !widget.loading &&
-                                widget.error == null &&
-                                !_busy &&
-                                _pendingValue == null;
-                            final palette = CockpitPalette.of(context);
-                            void change() =>
-                                _setSetting(action!, setting.$2, !value);
-                            return Tooltip(
-                              excludeFromSemantics: true,
-                              message: action == null
-                                  ? '${setting.$1} action unavailable'
-                                  : setting.$1,
-                              child: Semantics(
-                                label: setting.$1,
-                                hint: action == null
-                                    ? 'Action unavailable'
-                                    : null,
-                                toggled: value,
-                                enabled: enabled,
-                                onTap: enabled ? change : null,
-                                child: ExcludeSemantics(
-                                  child: InkWell(
-                                    onTap: enabled ? change : null,
-                                    child: Container(
-                                      height: 32,
-                                      decoration: BoxDecoration(
-                                        border: Border(
-                                          bottom: BorderSide(
-                                            color: palette.border,
-                                          ),
-                                        ),
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              setting.$1,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                color: palette.telemetryColor(
-                                                  Colors.white,
-                                                ),
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.w700,
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          Container(
-                                            width: 38,
-                                            height: 20,
-                                            padding: const EdgeInsets.all(2),
-                                            decoration: BoxDecoration(
-                                              border: Border.all(
-                                                color: enabled
-                                                    ? palette.accent
-                                                    : palette.muted,
-                                              ),
-                                            ),
-                                            child: Align(
-                                              alignment: value
-                                                  ? Alignment.centerRight
-                                                  : Alignment.centerLeft,
-                                              child: Container(
-                                                width: 14,
-                                                height: 14,
-                                                color: enabled
-                                                    ? palette.accent
-                                                    : palette.muted,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
+                        child: WeaponSettingControl(
+                          controlId: id,
+                          controller: _controller,
+                          actions: widget.actions,
+                          loading: widget.loading,
+                          error: widget.error,
+                          onTrigger: widget.onTrigger,
                         ),
                       ),
                   ],
@@ -692,8 +819,13 @@ class _AutoWeaponsPanelState extends State<AutoWeaponsPanel>
               const Text('Loading actions...')
             else if (widget.error != null)
               Text('Actions unavailable: ${widget.error}')
-            else if (_status != null)
-              Text(_status!),
+            else
+              ListenableBuilder(
+                listenable: _controller,
+                builder: (context, _) => _controller.status == null
+                    ? const SizedBox.shrink()
+                    : Text(_controller.status!),
+              ),
           ],
         ),
       ),
@@ -701,43 +833,53 @@ class _AutoWeaponsPanelState extends State<AutoWeaponsPanel>
   }
 }
 
-class _LocationRow extends StatelessWidget {
-  const _LocationRow({required this.label, required this.value});
+class AutoLocationRow extends StatelessWidget {
+  const AutoLocationRow({super.key, required this.label, required this.value});
   final String label;
   final String value;
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    height: 25,
-    child: Row(
-      children: [
-        SizedBox(
-          width: 88,
-          child: Text(
-            label,
-            style: TextStyle(
-              color: CockpitPalette.of(context).muted,
-              fontSize: 9,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ),
-        Expanded(
-          child: Tooltip(
-            message: value,
-            child: Text(
-              value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: CockpitPalette.of(context).telemetryColor(Colors.white),
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
+    height: dashboardLocationRowHeight,
+    child: LayoutBuilder(
+      builder: (context, constraints) => Row(
+        children: [
+          SizedBox(
+            width: constraints.hasBoundedWidth
+                ? math.min(88, constraints.maxWidth * 0.45)
+                : 88,
+            child: Tooltip(
+              message: label,
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: CockpitPalette.of(context).muted,
+                  fontSize: 9,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
           ),
-        ),
-      ],
+          Expanded(
+            child: Tooltip(
+              message: value,
+              child: Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: CockpitPalette.of(context)
+                      .telemetryColor(Colors.white),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     ),
   );
 }
@@ -748,36 +890,59 @@ class AutoQuantumTravelPanel extends StatelessWidget {
   final VehicleQuantumTravel? travel;
 
   @override
+  Widget build(BuildContext context) => AutoPanel(
+    title: 'QUANTUM TRAVEL',
+    icon: Icons.blur_circular,
+    shrinkWrap: true,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final id in [
+          'quantum-destination',
+          'quantum-eta',
+          'quantum-distance',
+        ])
+          AutoQuantumTravelControl(controlId: id, travel: travel),
+      ],
+    ),
+  );
+}
+
+class AutoQuantumTravelControl extends StatelessWidget {
+  const AutoQuantumTravelControl({
+    super.key,
+    required this.controlId,
+    required this.travel,
+  });
+
+  final String controlId;
+  final VehicleQuantumTravel? travel;
+
+  @override
   Widget build(BuildContext context) {
     final destination = travel?.hasDestination() == true
         ? travel!.destination.displayName.trim()
         : '';
-    return AutoPanel(
-      title: 'QUANTUM TRAVEL',
-      icon: Icons.blur_circular,
-      shrinkWrap: true,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _LocationRow(
-            label: 'DESTINATION',
-            value: destination.isEmpty ? '--' : destination,
-          ),
-          _LocationRow(
-            label: 'ETA',
-            value: travel?.hasEtaSeconds() == true
-                ? '${travel!.etaSeconds.toStringAsFixed(1)} s'
-                : '--',
-          ),
-          _LocationRow(
-            label: 'DISTANCE',
-            value: travel?.hasRemainingDistanceM() == true
-                ? '${travel!.remainingDistanceM.toStringAsFixed(0)} m'
-                : '--',
-          ),
-        ],
+    final (label, value) = switch (controlId) {
+      'quantum-destination' => (
+        'DESTINATION',
+        destination.isEmpty ? '--' : destination,
       ),
-    );
+      'quantum-eta' => (
+        'ETA',
+        travel?.hasEtaSeconds() == true
+            ? '${travel!.etaSeconds.toStringAsFixed(1)} s'
+            : '--',
+      ),
+      'quantum-distance' => (
+        'DISTANCE',
+        travel?.hasRemainingDistanceM() == true
+            ? '${travel!.remainingDistanceM.toStringAsFixed(0)} m'
+            : '--',
+      ),
+      _ => throw ArgumentError.value(controlId, 'controlId'),
+    };
+    return AutoLocationRow(label: label, value: value);
   }
 }
 
@@ -791,6 +956,7 @@ class AutoFlightCommandsPanel extends StatefulWidget {
     required this.onRefresh,
     required this.onTrigger,
     this.shrinkWrap = false,
+    this.commandIndex,
   });
 
   final VehicleState? vehicle;
@@ -800,6 +966,7 @@ class AutoFlightCommandsPanel extends StatefulWidget {
   final VoidCallback? onRefresh;
   final AutoActionCallback? onTrigger;
   final bool shrinkWrap;
+  final int? commandIndex;
 
   @override
   State<AutoFlightCommandsPanel> createState() =>
@@ -820,6 +987,14 @@ ButtonStyle _flightCommandStyle() => OutlinedButton.styleFrom(
 class _AutoFlightCommandsPanelState extends State<AutoFlightCommandsPanel>
     with _AutoActionHandler<AutoFlightCommandsPanel> {
   final ScrollController _scrollController = ScrollController();
+
+  @override
+  void _reportActionFailure(String message) {
+    if (widget.commandIndex != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
 
   @override
   void dispose() {
@@ -1029,6 +1204,210 @@ class _AutoFlightCommandsPanelState extends State<AutoFlightCommandsPanel>
         widget.onRefresh != null &&
         (widget.error != null || widget.actions.isEmpty || missingAction);
 
+    final content = LayoutBuilder(
+      builder: (context, constraints) {
+        final width = widget.commandIndex == null
+            ? (constraints.maxWidth - 18) / 4
+            : constraints.maxWidth;
+        Widget command(
+          String label,
+          TriggerableAction? action, {
+          bool available = true,
+          bool holdToConfirm = false,
+          int? holdMs,
+          String? tooltip,
+        }) {
+          final enabled = canTrigger && available && action != null;
+          final buttonLabel = FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              style: TextStyle(fontSize: width < 100 ? 10 : 11),
+            ),
+          );
+          return SizedBox(
+            width: width,
+            height: 30,
+            child: Tooltip(
+              message:
+                  (widget.commandIndex != null && widget.error != null
+                      ? 'Action list failed: ${widget.error}'
+                      : widget.commandIndex != null && widget.loading
+                      ? 'Loading actions...'
+                      : null) ??
+                  tooltip ??
+                  (action == null
+                      ? '$label unavailable'
+                      : holdToConfirm
+                      ? 'Hold $label for 2 seconds'
+                      : label),
+              child: holdToConfirm
+                  ? _HoldToConfirmButton(
+                      label: label,
+                      onConfirmed: enabled
+                          ? () => _triggerHeldAction(action.actionName)
+                          : null,
+                      onShortTap: () {
+                        final message = 'Hold $label for 2 seconds.';
+                        setState(() => _status = message);
+                        if (widget.commandIndex != null) {
+                          ScaffoldMessenger.of(context)
+                              .showSnackBar(SnackBar(content: Text(message)));
+                        }
+                      },
+                      child: buttonLabel,
+                    )
+                  : OutlinedButton(
+                      style: _flightCommandStyle(),
+                      onPressed: enabled
+                          ? () => _trigger(
+                              action,
+                              widget.onTrigger,
+                              holdMs: holdMs,
+                            )
+                          : null,
+                      child: buttonLabel,
+                    ),
+            ),
+          );
+        }
+
+        Widget direct(
+          String label,
+          String name, {
+          bool holdToConfirm = false,
+          String? tooltip,
+        }) => command(
+          label,
+          _action(name),
+          available: vehicle != null,
+          holdToConfirm: holdToConfirm,
+          holdMs: name == 'v_invoke_ping' || name == 'v_emergency_exit'
+              ? 0
+              : null,
+          tooltip: _action(name) == null ? '$label unavailable' : tooltip,
+        );
+
+        final commands = <Widget>[
+          command(
+            settings == null
+                ? 'LIGHT AMP: --'
+                : settings.flightLightAmplification
+                ? 'LIGHT AMP: ON'
+                : 'LIGHT AMP: OFF',
+            lightAction,
+            available: settings != null,
+          ),
+          command(
+            vehicle == null
+                ? 'LIGHTS: --'
+                : vehicle.lightsEnabled
+                ? 'LIGHTS: ON'
+                : 'LIGHTS: OFF',
+            exteriorLightAction,
+            available: vehicle != null,
+          ),
+          command(
+            vehicle == null
+                ? 'DOORS: --'
+                : doors == null
+                ? 'NO DOORS'
+                : open
+                ? 'CLOSE DOORS'
+                : closed
+                ? 'OPEN DOORS'
+                : 'DOORS: UNKNOWN',
+            doorAction,
+          ),
+          for (final component in components)
+            Builder(
+              builder: (context) {
+                final name = _componentActionName(
+                  component.state,
+                  component.deploy,
+                  component.retract,
+                );
+                final state = _componentStateLabel(component.state);
+                return command(
+                  '${component.label}: $state',
+                  name == null ? null : _action(name),
+                  tooltip: name == null
+                      ? '${component.label}: $state'
+                      : '${name == component.deploy ? 'Deploy or enable' : 'Retract or disable'} ${component.label}',
+                );
+              },
+            ),
+          command(
+            'TRANSFORM: ${_componentStateLabel(transformState)}',
+            transformAction,
+            available: vehicle != null,
+            tooltip: vehicle == null
+                ? 'Vehicle unavailable'
+                : transformAction == null
+                ? 'Transformation action unavailable'
+                : transformState == null ||
+                      transformState ==
+                          VehicleComponentDeploymentState
+                              .VEHICLE_COMPONENT_DEPLOYMENT_STATE_UNSPECIFIED
+                ? 'Cycle transformation (state unavailable)'
+                : 'Cycle transformation',
+          ),
+          command(
+            locked
+                ? 'UNLOCK DOORS\nLOCKED'
+                : unlocked
+                ? 'LOCK DOORS\nUNLOCKED'
+                : 'DOOR LOCK: --',
+            doorLockAction,
+          ),
+          direct(
+            'TOGGLE PORT LOCKS',
+            'v_toggle_all_portlocks',
+            tooltip: 'Toggle port locks (state not reported)',
+          ),
+          direct('FLIGHT READY', 'v_flightready'),
+          command(
+            'QUANTUM: ${_quantumStateLabel(quantumState)}',
+            quantumAction,
+            available: quantumReady,
+            tooltip:
+                masterMode == VehicleMasterMode.VEHICLE_MASTER_MODE_NAVIGATION
+                ? 'Toggle quantum drive engagement'
+                : 'Switch to Navigation mode to engage quantum',
+          ),
+          command(
+            'MASTER: $masterModeLabel',
+            masterModeAction,
+            available: masterModeTarget != null,
+            tooltip: masterModeTarget == null
+                ? 'Master mode unavailable'
+                : masterModeAction == null
+                ? 'Set $masterModeTarget mode unavailable'
+                : 'Switch to $masterModeTarget mode',
+          ),
+          direct('ATC REQUEST', 'v_atc_request'),
+          direct('PING', 'v_invoke_ping'),
+          direct('EMERGENCY EXIT', 'v_emergency_exit'),
+          direct('EJECT', 'v_eject', holdToConfirm: true),
+          direct('SELF DESTRUCT', 'v_self_destruct', holdToConfirm: true),
+        ];
+        final index = widget.commandIndex;
+        if (index != null) {
+          return commands[index];
+        }
+        return Scrollbar(
+          controller: _scrollController,
+          thumbVisibility: true,
+          child: SingleChildScrollView(
+            controller: _scrollController,
+            child: Wrap(spacing: 6, runSpacing: 4, children: commands),
+          ),
+        );
+      },
+    );
+    if (widget.commandIndex != null) return content;
     return AutoPanel(
       title: 'COMMANDS',
       icon: Icons.gamepad,
@@ -1078,201 +1457,7 @@ class _AutoFlightCommandsPanelState extends State<AutoFlightCommandsPanel>
                 ],
               ),
             ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final width = (constraints.maxWidth - 18) / 4;
-          Widget command(
-            String label,
-            TriggerableAction? action, {
-            bool available = true,
-            bool holdToConfirm = false,
-            int? holdMs,
-            String? tooltip,
-          }) {
-            final enabled = canTrigger && available && action != null;
-            final buttonLabel = FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                label,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                style: TextStyle(fontSize: width < 100 ? 10 : 11),
-              ),
-            );
-            return SizedBox(
-              width: width,
-              height: 30,
-              child: Tooltip(
-                message:
-                    tooltip ??
-                    (action == null
-                        ? '$label unavailable'
-                        : holdToConfirm
-                        ? 'Hold $label for 2 seconds'
-                        : label),
-                child: holdToConfirm
-                    ? _HoldToConfirmButton(
-                        label: label,
-                        onConfirmed: enabled
-                            ? () => _triggerHeldAction(action.actionName)
-                            : null,
-                        onShortTap: () => setState(
-                          () => _status = 'Hold $label for 2 seconds.',
-                        ),
-                        child: buttonLabel,
-                      )
-                    : OutlinedButton(
-                        style: _flightCommandStyle(),
-                        onPressed: enabled
-                            ? () => _trigger(
-                                action,
-                                widget.onTrigger,
-                                holdMs: holdMs,
-                              )
-                            : null,
-                        child: buttonLabel,
-                      ),
-              ),
-            );
-          }
-
-          Widget direct(
-            String label,
-            String name, {
-            bool holdToConfirm = false,
-            String? tooltip,
-          }) => command(
-            label,
-            _action(name),
-            available: vehicle != null,
-            holdToConfirm: holdToConfirm,
-            holdMs: name == 'v_invoke_ping' || name == 'v_emergency_exit'
-                ? 0
-                : null,
-            tooltip: _action(name) == null ? '$label unavailable' : tooltip,
-          );
-
-          return Scrollbar(
-            controller: _scrollController,
-            thumbVisibility: true,
-            child: SingleChildScrollView(
-              controller: _scrollController,
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                children: [
-                  command(
-                    settings == null
-                        ? 'LIGHT AMP: --'
-                        : settings.flightLightAmplification
-                        ? 'LIGHT AMP: ON'
-                        : 'LIGHT AMP: OFF',
-                    lightAction,
-                    available: settings != null,
-                  ),
-                  command(
-                    vehicle == null
-                        ? 'LIGHTS: --'
-                        : vehicle.lightsEnabled
-                        ? 'LIGHTS: ON'
-                        : 'LIGHTS: OFF',
-                    exteriorLightAction,
-                    available: vehicle != null,
-                  ),
-                  command(
-                    vehicle == null
-                        ? 'DOORS: --'
-                        : doors == null
-                        ? 'NO DOORS'
-                        : open
-                        ? 'CLOSE DOORS'
-                        : closed
-                        ? 'OPEN DOORS'
-                        : 'DOORS: UNKNOWN',
-                    doorAction,
-                  ),
-                  for (final component in components)
-                    Builder(
-                      builder: (context) {
-                        final name = _componentActionName(
-                          component.state,
-                          component.deploy,
-                          component.retract,
-                        );
-                        final state = _componentStateLabel(component.state);
-                        return command(
-                          '${component.label}: $state',
-                          name == null ? null : _action(name),
-                          tooltip: name == null
-                              ? '${component.label}: $state'
-                              : '${name == component.deploy ? 'Deploy or enable' : 'Retract or disable'} ${component.label}',
-                        );
-                      },
-                    ),
-                  command(
-                    'TRANSFORM: ${_componentStateLabel(transformState)}',
-                    transformAction,
-                    available: vehicle != null,
-                    tooltip: vehicle == null
-                        ? 'Vehicle unavailable'
-                        : transformAction == null
-                        ? 'Transformation action unavailable'
-                        : transformState == null ||
-                              transformState ==
-                                  VehicleComponentDeploymentState
-                                      .VEHICLE_COMPONENT_DEPLOYMENT_STATE_UNSPECIFIED
-                        ? 'Cycle transformation (state unavailable)'
-                        : 'Cycle transformation',
-                  ),
-                  command(
-                    locked
-                        ? 'UNLOCK DOORS\nLOCKED'
-                        : unlocked
-                        ? 'LOCK DOORS\nUNLOCKED'
-                        : 'DOOR LOCK: --',
-                    doorLockAction,
-                  ),
-                  direct(
-                    'TOGGLE PORT LOCKS',
-                    'v_toggle_all_portlocks',
-                    tooltip: 'Toggle port locks (state not reported)',
-                  ),
-                  direct('FLIGHT READY', 'v_flightready'),
-                  command(
-                    'QUANTUM: ${_quantumStateLabel(quantumState)}',
-                    quantumAction,
-                    available: quantumReady,
-                    tooltip:
-                        masterMode ==
-                            VehicleMasterMode.VEHICLE_MASTER_MODE_NAVIGATION
-                        ? 'Toggle quantum drive engagement'
-                        : 'Switch to Navigation mode to engage quantum',
-                  ),
-                  command(
-                    'MASTER: $masterModeLabel',
-                    masterModeAction,
-                    available: masterModeTarget != null,
-                    tooltip: masterModeTarget == null
-                        ? 'Master mode unavailable'
-                        : masterModeAction == null
-                        ? 'Set $masterModeTarget mode unavailable'
-                        : 'Switch to $masterModeTarget mode',
-                  ),
-                  direct('ATC REQUEST', 'v_atc_request'),
-                  direct('PING', 'v_invoke_ping'),
-                  direct('EMERGENCY EXIT', 'v_emergency_exit'),
-                  direct('EJECT', 'v_eject', holdToConfirm: true),
-                  direct(
-                    'SELF DESTRUCT',
-                    'v_self_destruct',
-                    holdToConfirm: true,
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
+      child: content,
     );
   }
 }

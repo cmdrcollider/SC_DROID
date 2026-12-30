@@ -42,6 +42,8 @@ class HostDiscoveryService {
   BonsoirDiscovery? _discovery;
   StreamSubscription? _subscription;
   final _settings = SettingsService();
+  int _generation = 0;
+  bool _disposed = false;
 
   final _hostsController = StreamController<List<TelemetryHost>>.broadcast();
   final List<TelemetryHost> _discoveredHosts = [];
@@ -49,6 +51,8 @@ class HostDiscoveryService {
   Stream<List<TelemetryHost>> get hostsStream => _hostsController.stream;
 
   Future<void> startDiscovery() async {
+    if (_disposed) return;
+    final generation = ++_generation;
     _discoveredHosts.clear();
 
     if (Platform.isWindows) {
@@ -63,13 +67,16 @@ class HostDiscoveryService {
     }
 
     final savedHost = await getLastSavedHost();
+    if (generation != _generation) return;
     if (savedHost != null) {
       _addOrUpdateHost(savedHost);
     }
 
-    await stopDiscovery();
+    await _stopDiscovery();
+    if (generation != _generation) return;
     _discovery = BonsoirDiscovery(type: serviceType);
     await _discovery!.initialize();
+    if (generation != _generation) return;
 
     _subscription = _discovery!.eventStream?.listen((event) {
       switch (event) {
@@ -159,13 +166,25 @@ class HostDiscoveryService {
   }
 
   Future<void> stopDiscovery() async {
-    await _subscription?.cancel();
-    await _discovery?.stop();
-    _discovery = null;
+    _generation++;
+    await _stopDiscovery();
   }
 
-  void dispose() {
-    stopDiscovery();
-    _hostsController.close();
+  Future<void> _stopDiscovery() async {
+    final subscription = _subscription;
+    final discovery = _discovery;
+    _subscription = null;
+    _discovery = null;
+    await subscription?.cancel();
+    await discovery?.stop();
+  }
+
+  Future<void> dispose() async {
+    _disposed = true;
+    try {
+      await stopDiscovery();
+    } finally {
+      await _hostsController.close();
+    }
   }
 }

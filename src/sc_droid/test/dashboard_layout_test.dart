@@ -1,15 +1,23 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fixnum/fixnum.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sc_droid/features/telemetry/dashboard_layout.dart';
+import 'package:sc_droid/features/telemetry/dashboard_emotes.dart';
+import 'package:sc_droid/features/telemetry/dashboard_layout_transfer.dart';
+import 'package:sc_droid/features/telemetry/dashboard_widget_sizing.dart';
 import 'package:sc_droid/features/telemetry/widgets/dashboard_control_catalog.dart';
+import 'package:sc_droid/features/telemetry/widgets/dashboard_control_card.dart';
 import 'package:sc_droid/features/telemetry/widgets/dashboard_control_sidebar.dart';
 import 'package:sc_droid/features/telemetry/widgets/dashboard_control_metadata.dart';
+import 'package:sc_droid/features/telemetry/widgets/dashboard_header_indicator.dart';
 import 'package:sc_droid/features/telemetry/widgets/compact_dashboard.dart';
 import 'package:sc_droid/features/telemetry/widgets/auto_dashboard_panels.dart';
 import 'package:sc_droid/features/telemetry/widgets/first_person_dashboard.dart';
@@ -24,6 +32,75 @@ import 'package:sc_droid/generated/sc/game/telemetry/v1/types.pb.dart';
 import 'package:sc_droid/core/network/telemetry_client.dart';
 import 'package:sc_droid/features/telemetry/telemetry_dashboard.dart';
 import 'package:sc_droid/features/telemetry/telemetry_demo.dart';
+
+final class _MemoryPickedFile extends PlatformFile {
+  _MemoryPickedFile(this.bytes);
+
+  final Uint8List bytes;
+  @override
+  String get name => 'layout.xml';
+  @override
+  Uri get uri => Uri.parse('content://test/layout');
+  @override
+  Never get xFile => throw UnsupportedError('Not used by the transfer.');
+  @override
+  int? lengthSync() => bytes.length;
+  @override
+  Future<int?> length() async => bytes.length;
+  @override
+  Future<Uint8List> readAsBytes() async => bytes;
+  @override
+  Stream<Uint8List> readAsByteStream() => Stream.value(bytes);
+}
+
+class _MemoryPicker extends FilePickerPlatform {
+  PlatformFile? picked;
+  Uri? saved;
+  Uint8List? bytes;
+  String? mimeType;
+  FileType? pickType;
+  List<String>? pickExtensions;
+  List<String>? saveExtensions;
+
+  @override
+  Future<PlatformFile?> pickFile({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    int compressionQuality = 0,
+    AndroidOptions androidOptions = const AndroidOptions(),
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async {
+    pickType = type;
+    pickExtensions = allowedExtensions;
+    return picked;
+  }
+
+  @override
+  Future<Uri?> saveFile({
+    required String fileName,
+    required Uint8List bytes,
+    required String mimeType,
+    String? dialogTitle,
+    String? initialDirectory,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileSaving,
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async {
+    this.bytes = bytes;
+    this.mimeType = mimeType;
+    saveExtensions = windowsOptions.saveExtensions;
+    return saved;
+  }
+}
 
 class _AutoTestClient extends TelemetryClientService {
   final List<String> sent = [];
@@ -74,6 +151,480 @@ Finder _weaponToggle(String label) => find.byWidgetPredicate(
 );
 
 void main() {
+  test(
+    'layout transfer reads and writes UTF-8 through the file picker',
+    () async {
+      final previous = FilePickerPlatform.instance;
+      final picker = _MemoryPicker();
+      FilePickerPlatform.instance = picker;
+      addTearDown(() => FilePickerPlatform.instance = previous);
+      final transfer = DashboardLayoutTransfer();
+      const xml = '<dashboard><panel id="a" title="Café"/></dashboard>';
+      expect(await transfer.pickLayout(), isNull);
+      picker.picked = _MemoryPickedFile(Uint8List.fromList(utf8.encode(xml)));
+      expect(await transfer.pickLayout(), xml);
+      expect(picker.pickType, FileType.custom);
+      expect(picker.pickExtensions, ['xml']);
+      picker.picked = _MemoryPickedFile(Uint8List.fromList([0xff]));
+      await expectLater(transfer.pickLayout(), throwsFormatException);
+      expect(await transfer.exportLayout(xml), isFalse);
+      picker.saved = Uri.parse('content://test/export');
+      expect(await transfer.exportLayout(xml), isTrue);
+      expect(utf8.decode(picker.bytes!), xml);
+      expect(picker.mimeType, 'application/xml');
+      expect(picker.saveExtensions, ['xml']);
+    },
+  );
+
+  test('import validates the dashboard document without losing instances', () {
+    final layout = DashboardLayout([
+      DashboardPanel(
+        id: 'panel',
+        title: 'Shared panel',
+        controlIds: ['oxygen', 'oxygen#2'],
+        controlTypes: {'oxygen#2': 'oxygen'},
+      ),
+    ]);
+    final restored = parseImportedDashboardLayout(layout.toXml());
+    expect(restored.toXml(), layout.toXml());
+    expect(restored.canvas.controlTypeFor('oxygen#2'), 'oxygen');
+    expect(
+      parseImportedDashboardLayout(
+        '<dashboard><panel id="legacy"><control id="oxygen"/></panel></dashboard>',
+      ).canvas.controlIds,
+      ['oxygen'],
+    );
+    for (final invalid in [
+      '<other/>',
+      '<dashboard><unknown/></dashboard>',
+      '<dashboard><panel id="a"/><panel id="a"/></dashboard>',
+      '<dashboard><panel id="dashboard-header"/></dashboard>',
+      '<dashboard><panel><control id="oxygen"/></panel></dashboard>',
+      '<dashboard><panel id="a"><control/></panel></dashboard>',
+      '<dashboard><panel id="a"><control id="missing-widget"/></panel></dashboard>',
+      '<dashboard><panel id="a"><unknown/></panel></dashboard>',
+      '<dashboard><panel id="a"><control id="oxygen"></panel></dashboard>',
+      '<dashboard><panel id="a"/><panel id="b"/><docking>'
+          '<panel-ref id="missing"/></docking></dashboard>',
+    ]) {
+      expect(
+        () => parseImportedDashboardLayout(invalid),
+        throwsA(isA<Object>()),
+        reason: invalid,
+      );
+    }
+  });
+
+  test('panel title visibility survives layout and import round trips', () {
+    final layout = DashboardLayout([
+      DashboardPanel(id: 'visible', title: 'Visible'),
+      DashboardPanel(id: 'hidden', title: 'Hidden', showTitle: false),
+    ]);
+    final xml = layout.toXml();
+    final restored = parseImportedDashboardLayout(xml);
+    expect(restored.frames.map((frame) => frame.showTitle), [true, false]);
+    expect(restored.toXml(), xml);
+    expect(
+      DashboardLayout.fromXml('<dashboard><panel id="legacy"/></dashboard>')
+          .frames
+          .single
+          .showTitle,
+      isTrue,
+    );
+    expect(
+      () => DashboardLayout.fromXml(
+        '<dashboard><panel id="bad" showTitle="invalid"/></dashboard>',
+      ),
+      throwsFormatException,
+    );
+  });
+
+  test('frame spacing round trips and validates layout values', () {
+    final layout = DashboardLayout(
+      [DashboardPanel(id: 'panel', title: 'Panel')],
+      framePadding: 12,
+      frameVerticalPadding: 9,
+      frameMargin: 4,
+      fillVertical: true,
+    );
+    final restored = parseImportedDashboardLayout(layout.toXml());
+    expect(restored.framePadding, 12);
+    expect(restored.frameVerticalPadding, 9);
+    expect(restored.frameMargin, 4);
+    expect(restored.fillVertical, isTrue);
+    final legacy = DashboardLayout.fromXml(
+      '<dashboard><panel id="legacy"/></dashboard>',
+    );
+    expect(legacy.framePadding, defaultDashboardFramePadding);
+    expect(legacy.frameVerticalPadding, defaultDashboardFrameVerticalPadding);
+    expect(legacy.frameMargin, defaultDashboardFrameMargin);
+    expect(legacy.fillVertical, isFalse);
+    final legacyWithSpacing = DashboardLayout.fromXml(
+      '<dashboard framePadding="0" frameMargin="32"><panel id="a"/></dashboard>',
+    );
+    expect(legacyWithSpacing.framePadding, 0);
+    expect(legacyWithSpacing.frameMargin, 32);
+    expect(
+      DashboardLayout.fromXml(
+        '<dashboard fillVertical="true"><panel id="legacy"/></dashboard>',
+      ).fillVertical,
+      isTrue,
+    );
+    expect(
+      DashboardLayout.fromXml('<dashboard fillVertical="false"/>').fillVertical,
+      isFalse,
+    );
+    for (final attribute in [
+      'framePadding="-1"',
+      'framePadding="33"',
+      'frameVerticalPadding="-1"',
+      'frameVerticalPadding="33"',
+      'frameMargin="NaN"',
+      'fillVertical="invalid"',
+    ]) {
+      expect(
+        () => DashboardLayout.fromXml('<dashboard $attribute/>'),
+        throwsFormatException,
+      );
+    }
+  });
+
+  test('emote widget IDs survive import even when actions are unavailable', () {
+    final id = dashboardEmoteId('p_emote_wave & cheer');
+    final layout = DashboardLayout([
+      DashboardPanel(
+        id: 'emotes',
+        title: 'Emotes',
+        controlIds: [id, dashboardEmoteCollectionId],
+      ),
+    ]);
+    final imported = parseImportedDashboardLayout(layout.toXml());
+    expect(imported.canvas.controlIds, [id, dashboardEmoteCollectionId]);
+    expect(dashboardEmoteActionName(id), 'p_emote_wave & cheer');
+    expect(findDashboardControlSpec('person-emote:%ZZ'), isNull);
+    expect(findDashboardControlSpec('person-emote:'), isNull);
+    expect(
+      () => parseImportedDashboardLayout(
+        '<dashboard><panel id="a"><control id="person-emote:%ZZ"/></panel></dashboard>',
+      ),
+      throwsFormatException,
+    );
+  });
+
+  testWidgets('emote widgets trigger discovered actions and handle failures', (
+    tester,
+  ) async {
+    final sent = <(String, int)>[];
+    final actions = [
+      TriggerableAction(actionName: 'p_emote_wave', category: 'Emotes'),
+      TriggerableAction(
+        actionName: 'p_emote_dance',
+        category: 'Social',
+        holdable: true,
+      ),
+      TriggerableAction(actionName: 'v_turret_emote', category: 'Emotes'),
+    ];
+    var fail = false;
+    var refreshes = 0;
+    Future<TriggerGameActionResponse> trigger(
+      TriggerableAction action,
+      int holdMs,
+    ) async {
+      sent.add((action.actionName, holdMs));
+      if (fail) throw StateError('disconnected');
+      return TriggerGameActionResponse(
+        status: TriggerGameActionStatus.TRIGGER_GAME_ACTION_STATUS_OK,
+      );
+    }
+
+    Widget show(String id, {bool disabled = false, String? error}) =>
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 400,
+              child: DashboardControlCard(
+                controlId: id,
+                frame: TelemetryDemoFrame.create(),
+                actions: actions,
+                loadingActions: false,
+                actionError: error,
+                onRefreshActions: () async => refreshes++,
+                telemetryClient: _AutoTestClient(),
+                onTriggerFlightCommand: disabled ? null : trigger,
+              ),
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(show(dashboardEmoteCollectionId));
+    expect(find.text('v turret'), findsNothing);
+    await tester.tap(find.text('wave'));
+    await tester.pump();
+    await tester.tap(find.text('dance'));
+    await tester.pump();
+    expect(sent, [('p_emote_wave', 0), ('p_emote_dance', 250)]);
+
+    await tester.pumpWidget(
+      show(dashboardEmoteId('p_emote_wave'), disabled: true),
+    );
+    expect(
+      tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
+      isNull,
+    );
+    await tester.pumpWidget(show(dashboardEmoteId('p_emote_missing')));
+    expect(
+      tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
+      isNull,
+    );
+    expect(find.byTooltip('p_emote_missing (unavailable)'), findsOneWidget);
+    await tester.pumpWidget(
+      show(dashboardEmoteId('p_emote_wave'), error: 'offline'),
+    );
+    expect(
+      tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
+      isNull,
+    );
+    expect(find.byTooltip('Action list failed: offline'), findsOneWidget);
+    await tester.pumpWidget(show(dashboardEmoteCollectionId, error: 'offline'));
+    expect(find.text('Could not load emotes: offline'), findsOneWidget);
+    await tester.tap(find.text('Retry'));
+    expect(refreshes, 1);
+    await tester.pumpWidget(show(dashboardEmoteId('p_emote_wave')));
+    fail = true;
+    await tester.tap(find.text('wave'));
+    await tester.pump();
+    expect(
+      find.textContaining('Action failed: Bad state: disconnected'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('individual flight commands preserve action and hold behavior', (
+    tester,
+  ) async {
+    final frame = TelemetryDemoFrame.create();
+    final client = _AutoTestClient();
+    final sent = <(String, int)>[];
+    final actions = [
+      TriggerableAction(actionName: 'v_invoke_ping', holdable: true),
+      TriggerableAction(actionName: 'v_eject'),
+    ];
+    Future<TriggerGameActionResponse> trigger(
+      TriggerableAction action,
+      int holdMs,
+    ) async {
+      sent.add((action.actionName, holdMs));
+      return TriggerGameActionResponse(
+        status: TriggerGameActionStatus.TRIGGER_GAME_ACTION_STATUS_OK,
+      );
+    }
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Row(
+            children: [
+              for (final id in ['command-ping', 'command-eject'])
+                SizedBox(
+                  width: 150,
+                  height: 40,
+                  child: DashboardControlCard(
+                    controlId: id,
+                    frame: frame,
+                    actions: actions,
+                    loadingActions: false,
+                    actionError: null,
+                    onRefreshActions: () async {},
+                    telemetryClient: client,
+                    onTriggerFlightCommand: trigger,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(
+      findDashboardControlSpec('speed')!.group,
+      'VehicleFlightInstruments',
+    );
+    expect(
+      findDashboardControlSpec('command-ping')!.group,
+      'VehicleFlightCommands',
+    );
+    await tester.tap(find.text('PING'));
+    await tester.pump();
+    expect(sent, [('v_invoke_ping', 0)]);
+    await tester.tap(find.text('EJECT'));
+    await tester.pump();
+    expect(sent, hasLength(1));
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.text('EJECT')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    await gesture.up();
+    await tester.pump();
+    expect(sent, [('v_invoke_ping', 0), ('v_eject', 0)]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'individual commands disable unavailable actions and report errors',
+    (tester) async {
+      final frame = TelemetryDemoFrame.create();
+      final client = _AutoTestClient();
+      final actions = [TriggerableAction(actionName: 'v_invoke_ping')];
+      Future<TriggerGameActionResponse> fail(
+        TriggerableAction action,
+        int holdMs,
+      ) async => throw StateError('command failed');
+
+      Widget command({
+        Future<TriggerGameActionResponse> Function(TriggerableAction, int)?
+        onTrigger,
+        String? error,
+      }) => MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 150,
+            height: 40,
+            child: DashboardControlCard(
+              controlId: 'command-ping',
+              frame: frame,
+              actions: actions,
+              loadingActions: false,
+              actionError: error,
+              onRefreshActions: () async {},
+              telemetryClient: client,
+              onTriggerFlightCommand: onTrigger,
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(command());
+      expect(
+        tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
+        isNull,
+      );
+      await tester.pumpWidget(command(onTrigger: fail, error: 'network error'));
+      expect(
+        tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
+        isNull,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Tooltip &&
+              widget.message == 'Action list failed: network error',
+        ),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(command(onTrigger: fail));
+      await tester.tap(find.text('PING'));
+      await tester.pump();
+      expect(
+        find.textContaining('Action failed: Bad state: command failed'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('server FPS is available as a header and body control', (
+    tester,
+  ) async {
+    const id = 'debug-server-fps';
+    expect(findDashboardControlSpec(id), isNotNull);
+    const placement = DashboardGridPlacement(
+      column: 0,
+      row: 0,
+      columnSpan: 2,
+      rowSpan: 1,
+    );
+    expect(placement.fits(id, DashboardGridArea.header), isTrue);
+    final layout = DashboardLayout(
+      [],
+      header: DashboardPanel(
+        id: dashboardHeaderId,
+        title: 'Header',
+        controlIds: [id],
+        controlPlacements: {id: placement},
+      ),
+    );
+    expect(DashboardLayout.fromXml(layout.toXml()).header.controlIds, [id]);
+
+    final frame = TelemetryDemoFrame.create();
+    frame.game.debug.server = ServerPerformance();
+    Future<void> showFrame() => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              SizedBox(
+                height: 40,
+                width: 140,
+                child: DashboardHeaderIndicator(controlId: id, frame: frame),
+              ),
+              GameContractControlCard(controlId: id, frame: frame),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    await showFrame();
+    expect(find.text('--'), findsOneWidget);
+    expect(find.text('Unavailable'), findsOneWidget);
+    frame.game.debug.server.fps = 24.5;
+    await showFrame();
+    expect(find.text('SERVER FPS'), findsOneWidget);
+    expect(find.text('24.5'), findsOneWidget);
+    expect(find.text('24.5 fps'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('header UEC balance groups digits and preserves missing values', (
+    tester,
+  ) async {
+    final frame = TelemetryStreamResponse(
+      actor: ActorFrame(state: ActorState()),
+    );
+    Future<void> showFrame() => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 40,
+            width: 200,
+            child: DashboardHeaderIndicator(
+              controlId: 'actor-uec',
+              frame: frame,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await showFrame();
+    expect(find.text('--'), findsOneWidget);
+    for (final (raw, formatted) in [
+      ('0', '0'),
+      ('999', '999'),
+      ('1000', '1,000'),
+      ('1234567890', '1,234,567,890'),
+      ('-123', '-123'),
+      ('-1234567', '-1,234,567'),
+      ('-9223372036854775808', '-9,223,372,036,854,775,808'),
+    ]) {
+      frame.actor.state.uecBalance = Int64.parseInt(raw);
+      await showFrame();
+      expect(find.text(formatted), findsOneWidget, reason: raw);
+      expect(find.byTooltip('UEC Balance: $formatted'), findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('contract revision is unavailable when no contract is tracked', (
     tester,
   ) async {
@@ -120,51 +671,400 @@ void main() {
 
     final restored = DashboardLayout.fromXml(layout.toXml());
 
-    expect(restored.panels, hasLength(1));
-    expect(restored.panels.first.title, 'My Vitals');
-    expect(restored.panels.first.controlIds, ['health', 'oxygen']);
+    expect(restored.frames.single.title, 'My Vitals');
+    expect(restored.canvas.controlIds, ['health', 'oxygen']);
   });
 
-  test('moving a control within a predefined panel does not duplicate it', () {
-    final vitals = DashboardPanel(
-      id: 'actor-vitals',
-      title: 'Actor Vitals',
-      controlIds: const ['health', 'oxygen', 'hunger'],
-    );
-    final layout = DashboardLayout([vitals]);
+  test('moving a control within the canvas does not duplicate it', () {
+    final layout = DashboardLayout.grid();
+    for (final id in ['health', 'oxygen', 'hunger']) {
+      layout.canvas.addControlInstance(id);
+    }
 
-    layout.moveControl('health', 'actor-vitals', vitals, 2);
+    layout.moveControl('health', dashboardCanvasId, layout.canvas, 2);
 
-    expect(vitals.controlIds, ['oxygen', 'health', 'hunger']);
+    expect(layout.canvas.controlIds, ['oxygen', 'health', 'hunger']);
   });
 
-  test('moving a control between panels removes it from the source', () {
-    final source = DashboardPanel(
-      id: 'actor-vitals',
-      title: 'Actor Vitals',
-      controlIds: const ['health', 'oxygen'],
-    );
-    final target = DashboardPanel(
-      id: 'actor-status',
-      title: 'Actor Status',
-      controlIds: const ['gravity'],
-    );
-    final layout = DashboardLayout([source, target]);
+  test('moving a control off the header removes it from the source', () {
+    final layout = DashboardLayout.grid();
+    layout.canvas.addControlInstance('gravity');
 
-    layout.moveControl('health', 'actor-vitals', target, 0);
+    layout.moveControl('debug-fps', dashboardHeaderId, layout.canvas, 0);
 
-    expect(source.controlIds, ['oxygen']);
-    expect(target.controlIds, ['health', 'gravity']);
+    expect(layout.header.controlIds, isNot(contains('debug-fps')));
+    expect(layout.header.controlPlacements.containsKey('debug-fps'), isFalse);
+    expect(layout.canvas.controlIds, ['debug-fps', 'gravity']);
+    layout.moveControl(
+      'gravity',
+      dashboardCanvasId,
+      layout.header,
+      0,
+      placement: const DashboardGridPlacement(
+        column: 0,
+        row: 0,
+        columnSpan: 1,
+        rowSpan: 1,
+      ),
+    );
+    expect(layout.canvas.controlIds, isNot(contains('gravity')));
+    expect(layout.header.controlIds, contains('gravity'));
   });
 
-  test('moving a panel to the left places it before the target', () {
-    final vitals = DashboardPanel(id: 'vitals', title: 'Vitals');
-    final environment = DashboardPanel(id: 'environment', title: 'Environment');
-    final layout = DashboardLayout([vitals, environment]);
+  test('duplicate widget instances move and remove independently', () {
+    final panel = DashboardPanel(
+      id: dashboardCanvasId,
+      title: 'Canvas',
+      controlIds: ['oxygen'],
+      controlPlacements: {
+        'oxygen': const DashboardGridPlacement(
+          column: 0,
+          row: 0,
+          columnSpan: 3,
+          rowSpan: 3,
+        ),
+      },
+    );
+    final layout = DashboardLayout.grid(canvas: panel);
+    final secondId = panel.nextInstanceId('oxygen');
+    layout.moveControl(
+      'oxygen',
+      null,
+      panel,
+      panel.controlIds.length,
+      placement: const DashboardGridPlacement(
+        column: 4,
+        row: 0,
+        columnSpan: 3,
+        rowSpan: 3,
+      ),
+    );
 
-    layout.movePanel(environment, 0);
+    expect(secondId, 'oxygen#2');
+    expect(panel.controlIds, ['oxygen', 'oxygen#2']);
+    expect(panel.controlTypeFor(secondId), 'oxygen');
+    expect(panel.controlPlacements['oxygen']!.column, 0);
+    expect(panel.controlPlacements[secondId]!.column, 4);
 
-    expect(layout.panels, [environment, vitals]);
+    layout.moveControl(
+      secondId,
+      panel.id,
+      panel,
+      0,
+      placement: const DashboardGridPlacement(
+        column: 8,
+        row: 0,
+        columnSpan: 4,
+        rowSpan: 3,
+      ),
+    );
+    expect(panel.controlIds, ['oxygen#2', 'oxygen']);
+    expect(panel.controlPlacements[secondId]!.column, 8);
+    expect(panel.controlPlacements[secondId]!.columnSpan, 4);
+    expect(panel.controlPlacements['oxygen']!.column, 0);
+
+    panel.removeControl(secondId);
+    expect(panel.controlIds, ['oxygen']);
+    expect(panel.controlTypes, isEmpty);
+    expect(panel.controlPlacements.keys, ['oxygen']);
+  });
+
+  test(
+    'duplicate instances persist independently and legacy XML still loads',
+    () {
+      final layout = DashboardLayout.grid();
+      layout.canvas.addControlInstance(
+        'oxygen',
+        placement: const DashboardGridPlacement(
+          column: 0,
+          row: 0,
+          columnSpan: 3,
+          rowSpan: 3,
+        ),
+      );
+      layout.moveControl(
+        'oxygen',
+        null,
+        layout.canvas,
+        1,
+        placement: const DashboardGridPlacement(
+          column: 4,
+          row: 0,
+          columnSpan: 3,
+          rowSpan: 3,
+        ),
+      );
+
+      final serialized = layout.toXml();
+      expect(serialized, contains('<control id="oxygen" instance="oxygen#2"'));
+      final restored = DashboardLayout.fromXml(serialized);
+      expect(restored.canvas.controlIds, ['oxygen', 'oxygen#2']);
+      expect(restored.canvas.controlTypeFor('oxygen#2'), 'oxygen');
+      expect(restored.canvas.controlPlacements['oxygen']!.column, 0);
+      expect(restored.canvas.controlPlacements['oxygen#2']!.column, 4);
+      expect(restored.toXml(), serialized);
+
+      final legacy = DashboardLayout.fromXml(
+        '<dashboard><panel id="vitals"><control id="oxygen" '
+        'column="2" row="1" columnSpan="2" rowSpan="2"/></panel></dashboard>',
+      );
+      expect(legacy.canvas.controlIds, ['oxygen']);
+      expect(legacy.canvas.controlTypeFor('oxygen'), 'oxygen');
+      expect(legacy.toXml(), isNot(contains('instance=')));
+    },
+  );
+
+  test('vertically docked panels convert to stacked frames', () {
+    final layout = DashboardLayout.fromXml(
+      '<dashboard><panel id="a"/><panel id="b"/><docking>'
+      '<split axis="vertical" fraction="0.25"><panel-ref id="b"/>'
+      '<panel-ref id="a"/></split></docking></dashboard>',
+    );
+    final [top, bottom] = layout.frames;
+    expect([top.id, bottom.id], ['b', 'a']);
+    expect(top.bounds.row, 0);
+    expect(top.bounds.rowSpan, 8);
+    expect(bottom.bounds.row, 8);
+    expect(bottom.bounds.columnSpan, DashboardGridArea.canvas.columns);
+  });
+
+  test('legacy controls pack without overlap', () {
+    final panel = DashboardPanel(
+      id: 'vitals',
+      title: 'Vitals',
+      controlIds: ['oxygen', 'health', 'jurisdiction'],
+    );
+    final placements = panel.resolveControlPlacements(2);
+    for (final entry in placements.entries) {
+      expect(entry.value.fits(entry.key, DashboardGridArea.body), isTrue);
+      expect(
+        placements.entries.any(
+          (other) =>
+              entry.key != other.key && entry.value.overlaps(other.value),
+        ),
+        isFalse,
+      );
+    }
+  });
+
+  test('every catalog widget accepts and round trips 1 x 1 in both grids', () {
+    const placement = DashboardGridPlacement(
+      column: 0,
+      row: 0,
+      columnSpan: 1,
+      rowSpan: 1,
+    );
+    for (final id in [
+      ...dashboardControlSpecs.map((spec) => spec.id),
+      dashboardEmoteId('p_emote_wave'),
+    ]) {
+      for (final area in DashboardGridArea.values) {
+        expect(placement.fits(id, area), isTrue, reason: '$id in $area');
+      }
+      final layout = DashboardLayout.grid(
+        header: DashboardPanel(
+          id: dashboardHeaderId,
+          title: 'Header',
+          controlIds: [id],
+          controlPlacements: {id: placement},
+        ),
+        canvas: DashboardPanel(
+          id: dashboardCanvasId,
+          title: 'Canvas',
+          controlIds: [id],
+          controlPlacements: {id: placement},
+        ),
+      );
+      final restored = parseImportedDashboardLayout(layout.toXml());
+      for (final panel in [restored.header, restored.canvas]) {
+        expect(panel.controlPlacements[id]!.columnSpan, 1, reason: id);
+        expect(panel.controlPlacements[id]!.rowSpan, 1, reason: id);
+      }
+    }
+  });
+
+  test('unpositioned header widgets can fill every cell', () {
+    final ids = dashboardControlSpecs.take(48).map((spec) => spec.id).toList();
+    final layout = DashboardLayout.grid(
+      header: DashboardPanel(
+        id: dashboardHeaderId,
+        title: 'Header',
+        controlIds: ids,
+      ),
+    );
+    final restored = parseImportedDashboardLayout(layout.toXml());
+    final placements = restored.header.resolveControlPlacements(
+      4,
+      area: DashboardGridArea.header,
+    );
+    expect(placements.length, 48);
+    expect(
+      placements.values.every((p) => p.columnSpan == 1 && p.rowSpan == 1),
+      isTrue,
+    );
+  });
+
+  test(
+    'BIO / ENV controls accept 2 x 2 placements without changing others',
+    () {
+      for (final id in CompactVitalTile.controlIds) {
+        expect(
+          const DashboardGridPlacement(
+            column: 0,
+            row: 0,
+            columnSpan: 2,
+            rowSpan: 2,
+          ).fits(id, DashboardGridArea.body),
+          isTrue,
+          reason: id,
+        );
+        final xml =
+            '<dashboard><panel id="a"><control id="$id" '
+            'column="0" row="0" columnSpan="2" rowSpan="2"/>'
+            '</panel></dashboard>';
+        final restored = DashboardLayout.fromXml(
+          DashboardLayout.fromXml(xml).toXml(),
+        );
+        expect(
+          restored.canvas.controlPlacements[id]!.fits(
+            id,
+            DashboardGridArea.canvas,
+          ),
+          isTrue,
+          reason: id,
+        );
+      }
+      expect(dashboardWidgetSizing('actor-player-name').bodyColumns, 8);
+      expect(dashboardWidgetSizing('actions').bodyRows, 12);
+      expect(dashboardWidgetSizing('speed').bodyColumns, 4);
+    },
+  );
+
+  test('identity widgets accept 8 x 2 and preserve older saved sizes', () {
+    for (final id in ['actor-uec', 'actor-crime-stat']) {
+      const minimum = DashboardGridPlacement(
+        column: 0,
+        row: 0,
+        columnSpan: 8,
+        rowSpan: 2,
+      );
+      expect(minimum.fits(id, DashboardGridArea.body), isTrue);
+      expect(
+        const DashboardGridPlacement(
+          column: 0,
+          row: 0,
+          columnSpan: 7,
+          rowSpan: 2,
+        ).fits(id, DashboardGridArea.body),
+        isTrue,
+      );
+      expect(
+        const DashboardGridPlacement(
+          column: 0,
+          row: 0,
+          columnSpan: 8,
+          rowSpan: 1,
+        ).fits(id, DashboardGridArea.body),
+        isTrue,
+      );
+      for (final span in [4, 7, 8]) {
+        final rows = span == 8 ? 2 : 4;
+        final xml =
+            '<dashboard><panel id="identity"><control id="$id" '
+            'column="0" row="0" columnSpan="$span" rowSpan="$rows"/>'
+            '</panel></dashboard>';
+        final restored = DashboardLayout.fromXml(
+          DashboardLayout.fromXml(xml).toXml(),
+        );
+        expect(
+          restored.canvas.controlPlacements[id]!.fits(
+            id,
+            DashboardGridArea.canvas,
+          ),
+          isTrue,
+        );
+      }
+    }
+    expect(
+      const DashboardGridPlacement(
+        column: 0,
+        row: 0,
+        columnSpan: 2,
+        rowSpan: 1,
+      ).fits('actor-uec', DashboardGridArea.header),
+      isTrue,
+    );
+  });
+
+  test('legacy headers scale once and 24-column placements round-trip', () {
+    const source =
+        '<dashboard><header>'
+        '<control id="debug-fps" column="2" row="0" columnSpan="3" rowSpan="1"/>'
+        '<control id="actor-player-name" column="9" row="1" columnSpan="3" rowSpan="1"/>'
+        '</header></dashboard>';
+    final layout = DashboardLayout.fromXml(source);
+    expect(layout.header.controlPlacements['debug-fps']!.column, 4);
+    expect(layout.header.controlPlacements['debug-fps']!.columnSpan, 6);
+    expect(layout.header.controlPlacements['actor-player-name']!.column, 18);
+    expect(layout.header.controlPlacements['actor-player-name']!.columnSpan, 6);
+    final saved = layout.toXml();
+    expect(saved, contains('columns="24"'));
+    expect(DashboardLayout.fromXml(saved).toXml(), saved);
+    final endOfHeader = DashboardLayout.fromXml(
+      '<dashboard><header columns="24">'
+      '<control id="debug-fps" column="22" row="0" columnSpan="2" rowSpan="1"/>'
+      '</header></dashboard>',
+    );
+    final roundTrip = DashboardLayout.fromXml(endOfHeader.toXml());
+    expect(roundTrip.header.controlPlacements['debug-fps']!.column, 22);
+    expect(roundTrip.header.controlPlacements['debug-fps']!.columnSpan, 2);
+    final defaults = DashboardLayout([]).header.controlPlacements;
+    expect(defaults['debug-frame-time']!.column, 18);
+    expect(defaults['debug-frame-time']!.columnSpan, 6);
+  });
+
+  test('invalid grid sizes and occupied cells are reported', () {
+    for (final source in [
+      '<panel id="a"><control id="oxygen" column="0" row="0" columnSpan="0" rowSpan="2"/></panel>',
+      '<panel id="a"><control id="oxygen" column="0" row="0" columnSpan="2" rowSpan="0"/></panel>',
+      '<panel id="a"><control id="oxygen" column="23" row="0" columnSpan="4" rowSpan="4"/></panel>',
+      '<panel id="a"><control id="oxygen" column="0" row="0" columnSpan="12" rowSpan="4"/>'
+          '<control id="health" column="0" row="0" columnSpan="12" rowSpan="4"/></panel>',
+      '<header><control id="debug-fps" column="11" row="0" columnSpan="2" rowSpan="1"/></header>',
+      '<header columns="24"><control id="debug-fps" column="23" row="0" columnSpan="2" rowSpan="1"/></header>',
+      '<header columns="16"/>',
+    ]) {
+      expect(
+        () => DashboardLayout.fromXml('<dashboard>$source</dashboard>'),
+        throwsFormatException,
+      );
+    }
+    for (final fraction in ['0', '1', 'NaN', 'Infinity', 'invalid']) {
+      expect(
+        () => DashboardLayout.fromXml(
+          '<dashboard><panel id="a"/><panel id="b"/><docking>'
+          '<split axis="horizontal" fraction="$fraction">'
+          '<panel-ref id="a"/><panel-ref id="b"/></split></docking></dashboard>',
+        ),
+        throwsFormatException,
+      );
+    }
+  });
+
+  test('invalid dock references and directions are reported', () {
+    for (final docking in [
+      '<panel-ref id="missing"/>',
+      '<split axis="horizontal"><panel-ref id="a"/><panel-ref id="a"/></split>',
+      '<split axis="diagonal"><panel-ref id="a"/><panel-ref id="b"/></split>',
+    ]) {
+      expect(
+        () => DashboardLayout.fromXml(
+          '<dashboard><panel id="a"/><panel id="b"/>'
+          '<docking>$docking</docking></dashboard>',
+        ),
+        throwsFormatException,
+      );
+    }
   });
 
   test('actor vitals catalog includes the requested proto fields', () {
@@ -203,7 +1103,7 @@ void main() {
               editing: true,
               onExpandedChanged: (_) {},
               onEditingChanged: (_) {},
-              onCreatePanel: () {},
+              onCreateFrame: () {},
               onSaveLayout: () {},
             ),
           ),
@@ -211,14 +1111,171 @@ void main() {
       ),
     );
 
-    expect(find.text('Health'), findsOneWidget);
-    await tester.tap(find.text('Contract all'));
-    await tester.pump();
     expect(find.text('Health'), findsNothing);
 
     await tester.tap(find.text('Expand all'));
     await tester.pump();
+    final scrollable = find
+        .descendant(
+          of: find.byType(CustomScrollView),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    for (var i = 0; i < 20 && find.text('Health').evaluate().isEmpty; i++) {
+      await tester.dragFrom(
+        tester.getTopLeft(scrollable) + const Offset(2, 200),
+        const Offset(0, -180),
+      );
+      await tester.pump();
+    }
     expect(find.text('Health'), findsOneWidget);
+    tester.state<ScrollableState>(scrollable).position.jumpTo(0);
+    await tester.pump();
+    await tester.tap(find.text('Contract all'));
+    await tester.pump();
+    expect(find.text('Health'), findsNothing);
+  });
+
+  testWidgets('sidebar search filters widgets and preserves expanded groups', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 280,
+            height: 700,
+            child: DashboardControlSidebar(
+              expanded: true,
+              editing: true,
+              onExpandedChanged: (_) {},
+              onEditingChanged: (_) {},
+              onCreateFrame: () {},
+              onSaveLayout: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    final search = find.widgetWithText(TextField, 'Search widgets');
+    await tester.tap(find.text('Actor Vitals'));
+    await tester.pump();
+    expect(find.text('Health'), findsOneWidget);
+
+    await tester.enterText(search, 'WEAPON-gimbals');
+    await tester.pump();
+    expect(find.text('Weapons Settings'), findsOneWidget);
+    expect(find.text('GIMBALS LOCKED'), findsOneWidget);
+    expect(find.text('STAGGERED FIRE'), findsNothing);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Draggable<DashboardControlDrag> &&
+            widget.data?.controlId == 'weapon-gimbals',
+      ),
+      findsOneWidget,
+    );
+
+    await tester.enterText(search, 'header fps');
+    await tester.pump();
+    expect(find.text('Header indicators'), findsOneWidget);
+    expect(find.text('Frame Rate'), findsOneWidget);
+    expect(find.text('Weapons Settings'), findsNothing);
+
+    await tester.enterText(search, 'no-such-widget');
+    await tester.pump();
+    expect(find.text('No matching widgets'), findsOneWidget);
+    await tester.tap(find.byTooltip('Clear search'));
+    await tester.pump();
+    expect(find.text('Health'), findsOneWidget);
+    expect(find.text('GIMBALS LOCKED'), findsNothing);
+  });
+
+  testWidgets('sidebar toolbar scrolls independently at short heights', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 280,
+              height: 320,
+              child: DashboardControlSidebar(
+                expanded: true,
+                editing: true,
+                onExpandedChanged: (_) {},
+                onEditingChanged: (_) {},
+                onCreateFrame: () {},
+                onSaveLayout: () {},
+                onImportLayout: () {},
+                onExportLayout: () {},
+                onAssignLayout: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.ensureVisible(find.text('Expand all'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Expand all'));
+    await tester.pump();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search widgets'),
+      'gimbals',
+    );
+    await tester.pump();
+    expect(find.text('GIMBALS LOCKED'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sidebar search results fill the available height', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 280,
+              height: 700,
+              child: DashboardControlSidebar(
+                expanded: true,
+                editing: true,
+                onExpandedChanged: (_) {},
+                onEditingChanged: (_) {},
+                onCreateFrame: () {},
+                onSaveLayout: () {},
+                onImportLayout: () {},
+                onExportLayout: () {},
+                onAssignLayout: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search widgets'),
+      'weapon',
+    );
+    await tester.pump();
+    final sidebar = tester.getRect(find.byType(DashboardControlSidebar));
+    final results = tester.getRect(find.byType(CustomScrollView));
+    expect(results.bottom, closeTo(sidebar.bottom, 0.1));
+    final scrollable = find.descendant(
+      of: find.byType(CustomScrollView),
+      matching: find.byType(Scrollable),
+    );
+    expect(
+      tester.state<ScrollableState>(scrollable).position.maxScrollExtent,
+      greaterThan(0),
+    );
   });
 
   test('every catalog control belongs to a dashboard renderer family', () {
@@ -231,6 +1288,7 @@ void main() {
       'VehicleFlightInstruments',
       'VehicleFlightState',
       'VehicleFlightSettings',
+      'VehicleFlightCommands',
       'VehiclePowerState',
       'VehicleThrusterBoost',
       'VehicleShields',
@@ -248,6 +1306,7 @@ void main() {
       'GameFrame',
       'GameDebugInfo',
       'TriggerGameAction',
+      'PersonEmotes',
     };
 
     for (final spec in dashboardControlSpecs) {
@@ -425,7 +1484,7 @@ void main() {
               editing: true,
               onExpandedChanged: (_) {},
               onEditingChanged: (_) {},
-              onCreatePanel: () {},
+              onCreateFrame: () {},
               onSaveLayout: () {},
             ),
           ),
@@ -558,7 +1617,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('switching between Flight Dashboard and designer is stable', (
+  testWidgets('switching between Pilot dashboard and designer is stable', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1200, 700);
@@ -582,8 +1641,8 @@ void main() {
     await tester.tap(find.byTooltip('Open dashboard designer'));
     await tester.pumpAndSettle();
 
-    expect(find.text('FLIGHT'), findsWidgets);
-    await tester.tap(find.text('FLIGHT').first);
+    expect(find.text('PILOT'), findsWidgets);
+    await tester.tap(find.text('PILOT').first);
     await tester.pumpAndSettle();
 
     expect(find.text('FLIGHT CORE'), findsOneWidget);
@@ -671,7 +1730,7 @@ void main() {
         }
         expect(inHeader('FRAME'), findsNothing);
         expect(find.byTooltip('Open dashboard designer'), findsOneWidget);
-        expect(find.byTooltip('Flight'), findsOneWidget);
+        expect(find.byTooltip('Pilot'), findsOneWidget);
       }
 
       frame.game.debug.server.fps = 12.3;
@@ -743,12 +1802,12 @@ void main() {
           ),
           findsOneWidget,
         );
-        await tester.tap(find.byTooltip('Flight'));
+        await tester.tap(find.byTooltip('Pilot'));
         await tester.pump();
         expect(find.byType(CompactVitalsGrid), findsNothing);
         expect(find.text('FLIGHT CORE'), findsOneWidget);
         expect(find.byType(MissionPanel), findsNothing);
-        await tester.tap(find.byTooltip('Auto'));
+        await tester.tap(find.byTooltip('Adapt'));
         await tester.pump();
 
         for (final locomotion in [
@@ -771,7 +1830,7 @@ void main() {
         await tester.tap(find.byTooltip('Person'));
         await tester.pump();
         expect(find.byType(CompactVitalsGrid), findsNothing);
-        await tester.tap(find.byTooltip('Auto'));
+        await tester.tap(find.byTooltip('Adapt'));
         await tester.pump();
         expect(find.byType(CompactVitalsGrid), findsOneWidget);
 
@@ -800,7 +1859,7 @@ void main() {
         await showFrame();
         expect(find.textContaining('showing person panels.'), findsOneWidget);
 
-        await tester.tap(find.byTooltip('Flight'));
+        await tester.tap(find.byTooltip('Pilot'));
         await tester.pump();
         expect(find.text('FLIGHT CORE'), findsOneWidget);
         expect(find.byType(CompactVitalsGrid), findsNothing);
@@ -1906,11 +2965,11 @@ void main() {
       state: QuantumTravelState.QUANTUM_TRAVEL_STATE_TRAVELING,
     );
     await showFrame();
-    await tester.tap(find.byTooltip('Flight'));
+    await tester.tap(find.byTooltip('Pilot'));
     await tester.pump();
     expect(find.text('FLIGHT CORE'), findsOneWidget);
     expect(find.text('QUANTUM TRAVEL'), findsNothing);
-    await tester.tap(find.byTooltip('Auto'));
+    await tester.tap(find.byTooltip('Adapt'));
     await tester.pump();
     frame.actor.state.crewRole = ActorCrewRole.ACTOR_CREW_ROLE_GUNNER;
     await showFrame();
@@ -2052,102 +3111,6 @@ void main() {
           .onPressed,
       isNull,
     );
-  });
-
-  testWidgets('Auto pilot anchors panels above the expanding mission', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1200, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final frame = TelemetryDemoFrame.create();
-    frame.weapons.settings = WeaponsSettings();
-    frame.vehicle.state.quantumTravel.state =
-        QuantumTravelState.QUANTUM_TRAVEL_STATE_OFF;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: TelemetryDashboard(
-            frame: frame,
-            telemetryClient: _AutoTestClient(),
-          ),
-        ),
-      ),
-    );
-    await tester.pump();
-
-    final flight = find.ancestor(
-      of: find.text('Anvil Carrack / Anvil Aerospace'),
-      matching: find.byWidgetPredicate(
-        (widget) => widget is SizedBox && widget.height == 230,
-      ),
-    );
-    final weapons = find.byType(AutoWeaponsPanel);
-    final commands = find.byType(AutoFlightCommandsPanel);
-    final mission = find.byType(MissionPanel);
-    final flightRect = tester.getRect(flight);
-    final commandsRect = tester.getRect(commands);
-    final missionRect = tester.getRect(mission);
-    final shipSystems = find
-        .ancestor(of: find.text('SYSTEMS'), matching: find.byType(Container))
-        .first;
-    final shipRect = tester.getRect(shipSystems);
-    final weaponsRect = tester.getRect(weapons);
-    expect(weaponsRect.bottom, closeTo(missionRect.bottom, 0.01));
-    final lastFlightTile = find.ancestor(
-      of: find.descendant(of: flight, matching: find.text('LANDING')),
-      matching: find.byType(TelemetryMetricTile),
-    );
-    expect(
-      flightRect.bottom - tester.getRect(lastFlightTile).bottom,
-      inInclusiveRange(0, 18),
-    );
-    final commandsScroll = find.descendant(
-      of: commands,
-      matching: find.byType(SingleChildScrollView),
-    );
-    final thirdRow = find.widgetWithText(OutlinedButton, 'FLIGHT READY');
-    final lastCommand = find
-        .ancestor(
-          of: find.text('SELF DESTRUCT'),
-          matching: find.byWidgetPredicate(
-            (widget) => widget is SizedBox && widget.height == 30,
-          ),
-        )
-        .first;
-    expect(
-      commandsRect.bottom - tester.getRect(lastCommand).bottom,
-      inInclusiveRange(0, 12),
-    );
-    expect(
-      tester.getRect(thirdRow).bottom,
-      lessThanOrEqualTo(tester.getRect(commandsScroll).bottom),
-    );
-    await tester.tap(find.text('LIGHTS: ON'));
-    await tester.pump();
-    expect(find.textContaining('accepted'), findsOneWidget);
-    expect(
-      tester.getRect(thirdRow).bottom,
-      lessThanOrEqualTo(tester.getRect(commandsScroll).bottom),
-    );
-    expect(commandsRect.top, greaterThan(flightRect.bottom));
-    expect(tester.getRect(weapons).left, greaterThan(commandsRect.right));
-    expect(
-      tester.getRect(weapons).top,
-      greaterThan(tester.getRect(find.text('SUBSYSTEMS')).bottom),
-    );
-    expect(missionRect.top, greaterThan(commandsRect.bottom));
-
-    tester.view.physicalSize = const Size(1200, 1100);
-    await tester.pump();
-    expect(tester.getRect(flight), flightRect);
-    expect(tester.getRect(commands), commandsRect);
-    expect(tester.getRect(shipSystems), shipRect);
-    expect(tester.getRect(weapons).top, weaponsRect.top);
-    expect(tester.getRect(weapons).height, greaterThan(weaponsRect.height));
-    expect(tester.getRect(mission).top, missionRect.top);
-    expect(tester.getRect(mission).height, greaterThan(missionRect.height));
   });
 
   testWidgets('Auto pilot panels share the available height', (tester) async {
@@ -3738,7 +4701,7 @@ void main() {
     });
   }
 
-  testWidgets('Flight Dashboard shows the ActorEnvironment panel', (
+  testWidgets('Pilot dashboard shows the ActorEnvironment panel', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -3958,7 +4921,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Flight Dashboard shows Ship Subsystems annunciators', (
+  testWidgets('Pilot dashboard shows Ship Subsystems annunciators', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1200, 700);
@@ -3996,79 +4959,78 @@ void main() {
     }
   });
 
-  testWidgets(
-    'Flight Dashboard shows afterburner reserves below quantum fuel',
-    (tester) async {
-      tester.view.physicalSize = const Size(1200, 700);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+  testWidgets('Pilot dashboard shows afterburner reserves below quantum fuel', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
 
-      final frame = TelemetryDemoFrame.create();
-      frame.vehicle.state.flight.instruments.boost.reserves = 0.5;
-      Widget dashboard(TelemetryStreamResponse currentFrame) => MaterialApp(
-        home: Scaffold(body: FlightTelemetryDashboard(frame: currentFrame)),
-      );
-      final gauge = find.byKey(const ValueKey('afterburner-reserves-gauge'));
-      Finder gaugeText(String value) =>
-          find.descendant(of: gauge, matching: find.text(value));
+    final frame = TelemetryDemoFrame.create();
+    frame.vehicle.state.flight.instruments.boost.reserves = 0.5;
+    Widget dashboard(TelemetryStreamResponse currentFrame) => MaterialApp(
+      home: Scaffold(body: FlightTelemetryDashboard(frame: currentFrame)),
+    );
+    final gauge = find.byKey(const ValueKey('afterburner-reserves-gauge'));
+    Finder gaugeText(String value) =>
+        find.descendant(of: gauge, matching: find.text(value));
 
-      await tester.pumpWidget(dashboard(frame));
-      expect(
-        tester.getTopLeft(find.text('AFTERBURNER RESERVES')).dy,
-        greaterThan(tester.getTopLeft(find.text('QUANTUM FUEL')).dy),
-      );
-      expect(gaugeText('50%'), findsOneWidget);
-      expect(
-        tester
-            .widget<LinearProgressIndicator>(
-              find.descendant(
-                of: gauge,
-                matching: find.byType(LinearProgressIndicator),
-              ),
-            )
-            .value,
-        0.5,
-      );
+    await tester.pumpWidget(dashboard(frame));
+    expect(
+      tester.getTopLeft(find.text('AFTERBURNER RESERVES')).dy,
+      greaterThan(tester.getTopLeft(find.text('QUANTUM FUEL')).dy),
+    );
+    expect(gaugeText('50%'), findsOneWidget);
+    expect(
+      tester
+          .widget<LinearProgressIndicator>(
+            find.descendant(
+              of: gauge,
+              matching: find.byType(LinearProgressIndicator),
+            ),
+          )
+          .value,
+      0.5,
+    );
 
-      final emptyReserves = TelemetryDemoFrame.create();
-      emptyReserves.vehicle.state.flight.instruments.boost.clearReserves();
-      await tester.pumpWidget(dashboard(emptyReserves));
-      expect(gaugeText('0%'), findsOneWidget);
+    final emptyReserves = TelemetryDemoFrame.create();
+    emptyReserves.vehicle.state.flight.instruments.boost.clearReserves();
+    await tester.pumpWidget(dashboard(emptyReserves));
+    expect(gaugeText('0%'), findsOneWidget);
 
-      final overfull = TelemetryDemoFrame.create();
-      overfull.vehicle.state.flight.instruments.boost.reserves = 1.5;
-      await tester.pumpWidget(dashboard(overfull));
-      expect(gaugeText('100%'), findsOneWidget);
+    final overfull = TelemetryDemoFrame.create();
+    overfull.vehicle.state.flight.instruments.boost.reserves = 1.5;
+    await tester.pumpWidget(dashboard(overfull));
+    expect(gaugeText('100%'), findsOneWidget);
 
-      final negativeReserves = TelemetryDemoFrame.create();
-      negativeReserves.vehicle.state.flight.instruments.boost.reserves = -0.5;
-      await tester.pumpWidget(dashboard(negativeReserves));
-      expect(gaugeText('0%'), findsOneWidget);
+    final negativeReserves = TelemetryDemoFrame.create();
+    negativeReserves.vehicle.state.flight.instruments.boost.reserves = -0.5;
+    await tester.pumpWidget(dashboard(negativeReserves));
+    expect(gaugeText('0%'), findsOneWidget);
 
-      final noBoost = TelemetryDemoFrame.create();
-      noBoost.vehicle.state.flight.instruments.clearBoost();
-      await tester.pumpWidget(dashboard(noBoost));
-      expect(gaugeText('--'), findsOneWidget);
+    final noBoost = TelemetryDemoFrame.create();
+    noBoost.vehicle.state.flight.instruments.clearBoost();
+    await tester.pumpWidget(dashboard(noBoost));
+    expect(gaugeText('--'), findsOneWidget);
 
-      await tester.pumpWidget(dashboard(TelemetryStreamResponse()));
-      expect(gaugeText('--'), findsOneWidget);
+    await tester.pumpWidget(dashboard(TelemetryStreamResponse()));
+    expect(gaugeText('--'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Next flight panel'));
-      await tester.pump();
-      expect(gaugeText('--'), findsOneWidget);
+    await tester.tap(find.byTooltip('Next flight panel'));
+    await tester.pump();
+    expect(gaugeText('--'), findsOneWidget);
 
-      await tester.pumpWidget(dashboard(frame));
-      tester.view.physicalSize = const Size(800, 700);
-      await tester.pump();
-      await tester.dragFrom(const Offset(15, 400), const Offset(0, -600));
-      await tester.pumpAndSettle();
-      await tester.dragFrom(const Offset(15, 400), const Offset(0, -600));
-      await tester.pumpAndSettle();
-      expect(gaugeText('50%'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
+    await tester.pumpWidget(dashboard(frame));
+    tester.view.physicalSize = const Size(800, 700);
+    await tester.pump();
+    await tester.dragFrom(const Offset(15, 400), const Offset(0, -600));
+    await tester.pumpAndSettle();
+    await tester.dragFrom(const Offset(15, 400), const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(gaugeText('50%'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('Ship Systems scrolls when the additional gauge needs space', (
     tester,
@@ -4423,7 +5385,7 @@ void main() {
         tester.getRect(designer).left - tester.getRect(modeSwitch).right,
         closeTo(6, 1),
       );
-      await tester.tap(find.byTooltip('Flight'));
+      await tester.tap(find.byTooltip('Pilot'));
       expect(openedFlight, isTrue);
       await tester.tap(designer);
       expect(openedDesigner, isTrue);

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../generated/sc/game/telemetry/v1/api.pb.dart';
 import '../telemetry_formatters.dart';
+import 'auto_dashboard_panels.dart';
 import 'dashboard_info_card.dart';
 import 'dashboard_control_metadata.dart';
 import 'telemetry_shared_widgets.dart';
@@ -33,6 +34,16 @@ class VehicleControlCard extends StatelessWidget {
     final vehicle = frame.hasVehicle() && frame.vehicle.hasState()
         ? frame.vehicle.state
         : null;
+    if (controlId == 'quantum-destination' ||
+        controlId == 'quantum-eta' ||
+        controlId == 'quantum-distance') {
+      return AutoQuantumTravelControl(
+        controlId: controlId,
+        travel: vehicle?.hasQuantumTravel() == true
+            ? vehicle!.quantumTravel
+            : null,
+      );
+    }
     if (vehicle == null) {
       if (compactPower) {
         return _CompactPowerIndicator(
@@ -426,37 +437,6 @@ class VehicleControlCard extends StatelessWidget {
             progress: vehicle.quantumTravel.calibrationRatio.clamp(0.0, 1.0),
             icon: icon,
             compact: true,
-          );
-        }
-        break;
-      case 'quantum-destination':
-        if (vehicle.hasQuantumTravel() &&
-            vehicle.quantumTravel.hasDestination()) {
-          return DashboardInfoCard(
-            title: title,
-            icon: icon,
-            value: vehicle.quantumTravel.destination.displayName,
-          );
-        }
-        break;
-      case 'quantum-eta':
-        if (vehicle.hasQuantumTravel() &&
-            vehicle.quantumTravel.hasEtaSeconds()) {
-          return DashboardInfoCard(
-            title: title,
-            icon: icon,
-            value: '${vehicle.quantumTravel.etaSeconds.toStringAsFixed(1)} s',
-          );
-        }
-        break;
-      case 'quantum-distance':
-        if (vehicle.hasQuantumTravel() &&
-            vehicle.quantumTravel.hasRemainingDistanceM()) {
-          return DashboardInfoCard(
-            title: title,
-            icon: icon,
-            value:
-                '${vehicle.quantumTravel.remainingDistanceM.toStringAsFixed(0)} m',
           );
         }
         break;

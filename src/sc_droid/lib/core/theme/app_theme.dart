@@ -17,6 +17,11 @@ enum AppTheme {
 
 enum ScreenLighting { none, amber, cyan }
 
+final _standardColorScheme = ColorScheme.fromSeed(
+  seedColor: const Color(0xFF00A7A7),
+  brightness: Brightness.dark,
+);
+
 class CockpitPalette extends ThemeExtension<CockpitPalette> {
   const CockpitPalette({
     required this.background,
@@ -47,15 +52,15 @@ class CockpitPalette extends ThemeExtension<CockpitPalette> {
       ? BeveledRectangleBorder(borderRadius: BorderRadius.circular(4))
       : RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius));
 
-  static const standard = CockpitPalette(
-    background: Color(0xFF071015),
-    header: Color(0xFF10212A),
-    panel: Color(0xFF0D1A20),
-    tile: Color(0xFF12252D),
-    border: Color(0xFF1E3A46),
-    accent: Color(0xFF6CE5C1),
-    muted: Color(0xFF7F9AA5),
-    radius: 12,
+  static final standard = CockpitPalette(
+    background: _standardColorScheme.surface,
+    header: _standardColorScheme.surfaceContainerHigh,
+    panel: _standardColorScheme.surfaceContainerLow,
+    tile: _standardColorScheme.surfaceContainerHigh,
+    border: _standardColorScheme.outlineVariant,
+    accent: const Color(0xFF6CE5C1),
+    muted: const Color(0xFF7F9AA5),
+    radius: 3,
   );
 
   static const milspec = CockpitPalette(
@@ -317,13 +322,20 @@ class _CrtOverlayPainter extends CustomPainter {
 
 ThemeData buildAppTheme(AppTheme theme) {
   if (theme == AppTheme.standard) {
+    final controlShape = CockpitPalette.standard.controlShape;
+    final buttonStyle = ButtonStyle(
+      shape: WidgetStatePropertyAll(controlShape),
+    );
     return ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFF00A7A7),
-        brightness: Brightness.dark,
-      ),
+      colorScheme: _standardColorScheme,
       useMaterial3: true,
-      extensions: const [CockpitPalette.standard],
+      cardTheme: CardThemeData(shape: controlShape),
+      filledButtonTheme: FilledButtonThemeData(style: buttonStyle),
+      elevatedButtonTheme: ElevatedButtonThemeData(style: buttonStyle),
+      outlinedButtonTheme: OutlinedButtonThemeData(style: buttonStyle),
+      textButtonTheme: TextButtonThemeData(style: buttonStyle),
+      segmentedButtonTheme: SegmentedButtonThemeData(style: buttonStyle),
+      extensions: [CockpitPalette.standard],
     );
   }
 

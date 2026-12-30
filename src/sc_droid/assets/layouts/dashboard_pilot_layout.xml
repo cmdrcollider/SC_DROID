@@ -1,0 +1,114 @@
+<?xml version="1.0"?>
+<dashboard framePadding="2" frameMargin="2" fillVertical="true">
+  <header columns="24">
+    <control id="debug-ping" column="22" row="0" columnSpan="2" rowSpan="1"/>
+    <control id="debug-server-fps" column="20" row="0" columnSpan="2" rowSpan="1"/>
+    <control id="game-mode" column="15" row="0" columnSpan="5" rowSpan="1"/>
+    <control id="game-state" column="10" row="0" columnSpan="5" rowSpan="1"/>
+    <control id="actor-player-name" column="0" row="0" columnSpan="5" rowSpan="1"/>
+    <control id="actor-uec" column="5" row="0" columnSpan="5" rowSpan="1"/>
+  </header>
+  <canvas columns="48" frameCoordinates="relative">
+    <control id="location" frame="actor-location" frameColumn="0" frameRow="0" column="0" row="6" columnSpan="12" rowSpan="1"/>
+    <control id="quantum-destination" frame="quantum-travel" frameColumn="0" frameRow="0" column="0" row="11" columnSpan="12" rowSpan="1"/>
+    <control id="heading" frame="vehicle-instruments" frameColumn="0" frameRow="0" column="12" row="0" columnSpan="4" rowSpan="2"/>
+    <control id="speed" frame="vehicle-instruments" frameColumn="0" frameRow="2" column="12" row="2" columnSpan="7" rowSpan="2"/>
+    <control id="command-light-amp" frame="flight-commands" frameColumn="0" frameRow="0" column="12" row="6" columnSpan="5" rowSpan="2"/>
+    <control id="command-lights" frame="flight-commands" frameColumn="5" frameRow="0" column="17" row="6" columnSpan="5" rowSpan="2"/>
+    <control id="command-doors" frame="flight-commands" frameColumn="10" frameRow="0" column="22" row="6" columnSpan="5" rowSpan="2"/>
+    <control id="command-vtol" frame="flight-commands" frameColumn="0" frameRow="2" column="12" row="8" columnSpan="5" rowSpan="2"/>
+    <control id="command-transform" frame="flight-commands" frameColumn="5" frameRow="2" column="17" row="8" columnSpan="5" rowSpan="2"/>
+    <control id="command-door-lock" frame="flight-commands" frameColumn="10" frameRow="2" column="22" row="8" columnSpan="5" rowSpan="2"/>
+    <control id="command-flight-ready" frame="flight-commands" frameColumn="0" frameRow="4" column="12" row="10" columnSpan="5" rowSpan="2"/>
+    <control id="command-quantum" frame="flight-commands" frameColumn="5" frameRow="4" column="17" row="10" columnSpan="5" rowSpan="2"/>
+    <control id="command-master-mode" frame="flight-commands" frameColumn="10" frameRow="4" column="22" row="10" columnSpan="5" rowSpan="2"/>
+    <control id="command-ping" frame="flight-commands" frameColumn="0" frameRow="6" column="12" row="12" columnSpan="5" rowSpan="2"/>
+    <control id="command-emergency-exit" frame="flight-commands" frameColumn="5" frameRow="6" column="17" row="12" columnSpan="5" rowSpan="2"/>
+    <control id="command-eject" frame="flight-commands" frameColumn="10" frameRow="6" column="22" row="12" columnSpan="5" rowSpan="2"/>
+    <control id="health" frame="bio-env" frameColumn="0" frameRow="0" column="0" row="0" columnSpan="3" rowSpan="2"/>
+    <control id="oxygen" frame="bio-env" frameColumn="3" frameRow="0" column="3" row="0" columnSpan="3" rowSpan="2"/>
+    <control id="intoxication_level" frame="bio-env" frameColumn="3" frameRow="2" column="3" row="2" columnSpan="3" rowSpan="2"/>
+    <control id="body_temperature" frame="bio-env" frameColumn="6" frameRow="2" column="6" row="2" columnSpan="3" rowSpan="2"/>
+    <control id="external_temperature" frame="bio-env" frameColumn="9" frameRow="2" column="9" row="2" columnSpan="3" rowSpan="2"/>
+    <control id="ambient_radiation_rate" frame="bio-env" frameColumn="0" frameRow="4" column="0" row="4" columnSpan="3" rowSpan="2"/>
+    <control id="breathable_atmosphere" frame="bio-env" frameColumn="3" frameRow="4" column="3" row="4" columnSpan="3" rowSpan="2"/>
+    <control id="gravity" frame="bio-env" frameColumn="6" frameRow="4" column="6" row="4" columnSpan="3" rowSpan="2"/>
+    <control id="pressure" frame="bio-env" frameColumn="9" frameRow="4" column="9" row="4" columnSpan="3" rowSpan="2"/>
+    <control id="quantum-eta" frame="quantum-travel" frameColumn="0" frameRow="2" column="0" row="13" columnSpan="12" rowSpan="1"/>
+    <control id="quantum-distance" frame="quantum-travel" frameColumn="0" frameRow="1" column="0" row="12" columnSpan="12" rowSpan="1"/>
+    <control id="system-hull" frame="vehicle-systems" frameColumn="0" frameRow="0" column="32" row="0" columnSpan="4" rowSpan="1"/>
+    <control id="system-shield" frame="vehicle-systems" frameColumn="0" frameRow="1" column="32" row="1" columnSpan="4" rowSpan="1"/>
+    <control id="system-face-1" frame="vehicle-systems" frameColumn="0" frameRow="2" column="32" row="2" columnSpan="4" rowSpan="1"/>
+    <control id="system-face-2" frame="vehicle-systems" frameColumn="0" frameRow="3" column="32" row="3" columnSpan="4" rowSpan="1"/>
+    <control id="system-face-3" frame="vehicle-systems" frameColumn="0" frameRow="4" column="32" row="4" columnSpan="4" rowSpan="1"/>
+    <control id="system-face-4" frame="vehicle-systems" frameColumn="0" frameRow="5" column="32" row="5" columnSpan="4" rowSpan="1"/>
+    <control id="annunciator-pwr" frame="subsystems" frameColumn="0" frameRow="0" column="32" row="6" columnSpan="3" rowSpan="1"/>
+    <control id="powerplants" frame="power" frameColumn="0" frameRow="0" column="32" row="10" columnSpan="3" rowSpan="2"/>
+    <control id="countermeasure-decoy" frame="weapons" frameColumn="0" frameRow="0" column="32" row="14" columnSpan="8" rowSpan="1"/>
+    <control id="weapon-gimbals" frame="weapons" frameColumn="0" frameRow="1" column="32" row="15" columnSpan="8" rowSpan="1"/>
+    <control id="weapon-magnified-ui" frame="weapons" frameColumn="0" frameRow="2" column="32" row="16" columnSpan="8" rowSpan="1"/>
+    <control id="weapon-lag-pips" frame="weapons" frameColumn="0" frameRow="3" column="32" row="17" columnSpan="8" rowSpan="1"/>
+    <control id="weapon-fading-pips" frame="weapons" frameColumn="0" frameRow="4" column="32" row="18" columnSpan="8" rowSpan="1"/>
+    <control id="contract-title" frame="mission" frameColumn="0" frameRow="0" column="0" row="14" columnSpan="32" rowSpan="1"/>
+    <control id="contract-objective" frame="mission" frameColumn="0" frameRow="1" column="0" row="15" columnSpan="32" rowSpan="3"/>
+    <control id="contract-giver" frame="mission" frameColumn="0" frameRow="4" column="0" row="18" columnSpan="14" rowSpan="1"/>
+    <control id="flight-landed" frame="vehicle-instruments" frameColumn="0" frameRow="4" column="12" row="4" columnSpan="7" rowSpan="2"/>
+    <control id="command-gear" frame="flight-commands" frameColumn="15" frameRow="0" column="27" row="6" columnSpan="5" rowSpan="2"/>
+    <control id="command-port-lock" frame="flight-commands" frameColumn="15" frameRow="2" column="27" row="8" columnSpan="5" rowSpan="2"/>
+    <control id="command-atc" frame="flight-commands" frameColumn="15" frameRow="4" column="27" row="10" columnSpan="5" rowSpan="2"/>
+    <control id="command-self-destruct" frame="flight-commands" frameColumn="15" frameRow="6" column="27" row="12" columnSpan="5" rowSpan="2"/>
+    <control id="contract-deadline" frame="mission" frameColumn="21" frameRow="4" column="21" row="18" columnSpan="11" rowSpan="1"/>
+    <control id="contract-progress" frame="mission" frameColumn="14" frameRow="4" column="14" row="18" columnSpan="7" rowSpan="1"/>
+    <control id="system-shield-graphic" frame="vehicle-systems" frameColumn="4" frameRow="0" column="36" row="0" columnSpan="8" rowSpan="6"/>
+    <control id="system-hydrogen" frame="vehicle-systems" frameColumn="12" frameRow="0" column="44" row="0" columnSpan="4" rowSpan="1"/>
+    <control id="system-quantum-fuel" frame="vehicle-systems" frameColumn="12" frameRow="1" column="44" row="1" columnSpan="4" rowSpan="1"/>
+    <control id="system-boost" frame="vehicle-systems" frameColumn="12" frameRow="2" column="44" row="2" columnSpan="4" rowSpan="1"/>
+    <control id="system-master" frame="vehicle-systems" frameColumn="12" frameRow="3" column="44" row="3" columnSpan="4" rowSpan="1"/>
+    <control id="system-spool" frame="vehicle-systems" frameColumn="12" frameRow="4" column="44" row="4" columnSpan="4" rowSpan="1"/>
+    <control id="system-calibration" frame="vehicle-systems" frameColumn="12" frameRow="5" column="44" row="5" columnSpan="4" rowSpan="1"/>
+    <control id="annunciator-wpn" frame="subsystems" frameColumn="3" frameRow="0" column="35" row="6" columnSpan="3" rowSpan="1"/>
+    <control id="annunciator-thr" frame="subsystems" frameColumn="6" frameRow="0" column="38" row="6" columnSpan="3" rowSpan="1"/>
+    <control id="annunciator-shld" frame="subsystems" frameColumn="9" frameRow="0" column="41" row="6" columnSpan="3" rowSpan="1"/>
+    <control id="annunciator-cool" frame="subsystems" frameColumn="12" frameRow="0" column="44" row="6" columnSpan="3" rowSpan="1"/>
+    <control id="coolers" frame="power" frameColumn="12" frameRow="0" column="44" row="10" columnSpan="3" rowSpan="2"/>
+    <control id="shield-generators" frame="power" frameColumn="9" frameRow="0" column="41" row="10" columnSpan="3" rowSpan="2"/>
+    <control id="engines" frame="power" frameColumn="6" frameRow="0" column="38" row="10" columnSpan="3" rowSpan="2"/>
+    <control id="power-weapons" frame="power" frameColumn="3" frameRow="0" column="35" row="10" columnSpan="3" rowSpan="2"/>
+    <control id="gravity-generators" frame="power" frameColumn="0" frameRow="2" column="32" row="12" columnSpan="3" rowSpan="2"/>
+    <control id="power-sensors" frame="power" frameColumn="3" frameRow="2" column="35" row="12" columnSpan="3" rowSpan="2"/>
+    <control id="life-support" frame="power" frameColumn="6" frameRow="2" column="38" row="12" columnSpan="3" rowSpan="2"/>
+    <control id="shield-emitter" frame="power" frameColumn="9" frameRow="2" column="41" row="12" columnSpan="3" rowSpan="2"/>
+    <control id="weapon-staggered" frame="weapons" frameColumn="8" frameRow="1" column="40" row="15" columnSpan="8" rowSpan="1"/>
+    <control id="weapon-precision-lines" frame="weapons" frameColumn="8" frameRow="2" column="40" row="16" columnSpan="8" rowSpan="1"/>
+    <control id="weapon-single-pips" frame="weapons" frameColumn="8" frameRow="3" column="40" row="17" columnSpan="8" rowSpan="1"/>
+    <control id="countermeasure-noise" frame="weapons" frameColumn="8" frameRow="0" column="40" row="14" columnSpan="8" rowSpan="1"/>
+    <control id="annunciator-qdrv" frame="subsystems" frameColumn="0" frameRow="2" column="32" row="8" columnSpan="3" rowSpan="1"/>
+    <control id="annunciator-radr" frame="subsystems" frameColumn="3" frameRow="2" column="35" row="8" columnSpan="3" rowSpan="1"/>
+    <control id="annunciator-prox" frame="subsystems" frameColumn="6" frameRow="2" column="38" row="8" columnSpan="3" rowSpan="1"/>
+    <control id="annunciator-misl" frame="subsystems" frameColumn="12" frameRow="2" column="44" row="8" columnSpan="3" rowSpan="1"/>
+    <control id="annunciator-hit" frame="subsystems" frameColumn="9" frameRow="2" column="41" row="8" columnSpan="3" rowSpan="1"/>
+    <control id="jurisdiction" frame="actor-location" frameColumn="0" frameRow="1" column="0" row="7" columnSpan="12" rowSpan="1"/>
+    <control id="armistice_zone" frame="actor-location" frameColumn="0" frameRow="2" column="0" row="8" columnSpan="12" rowSpan="1"/>
+    <control id="actor-crime-stat" frame="actor-location" frameColumn="0" frameRow="3" column="0" row="9" columnSpan="12" rowSpan="2"/>
+    <control id="altitude" frame="vehicle-instruments" frameColumn="4" frameRow="0" column="16" row="0" columnSpan="6" rowSpan="2"/>
+    <control id="radar-altitude" frame="vehicle-instruments" frameColumn="10" frameRow="0" column="22" row="0" columnSpan="6" rowSpan="2"/>
+    <control id="g-meter" frame="vehicle-instruments" frameColumn="16" frameRow="0" column="28" row="0" columnSpan="4" rowSpan="2"/>
+    <control id="atmospheric-density" frame="vehicle-instruments" frameColumn="14" frameRow="2" column="26" row="2" columnSpan="6" rowSpan="2"/>
+    <control id="vertical-speed" frame="vehicle-instruments" frameColumn="7" frameRow="2" column="19" row="2" columnSpan="7" rowSpan="2"/>
+    <control id="boost-engaged" frame="vehicle-instruments" frameColumn="14" frameRow="4" column="26" row="4" columnSpan="6" rowSpan="2"/>
+    <control id="flight-coupled" frame="vehicle-instruments" frameColumn="7" frameRow="4" column="19" row="4" columnSpan="7" rowSpan="2"/>
+    <control id="hunger" frame="bio-env" frameColumn="9" frameRow="0" column="9" row="0" columnSpan="3" rowSpan="2"/>
+    <control id="thirst" frame="bio-env" frameColumn="6" frameRow="0" column="6" row="0" columnSpan="3" rowSpan="2"/>
+    <control id="heart_rate" frame="bio-env" frameColumn="0" frameRow="2" column="0" row="2" columnSpan="3" rowSpan="2"/>
+  </canvas>
+  <frame id="bio-env" title="BIO / ENV" column="0" row="0" columnSpan="12" rowSpan="6"/>
+  <frame id="actor-location" title="Location" column="0" row="6" columnSpan="12" rowSpan="5"/>
+  <frame id="quantum-travel" title="Quantum Travel" column="0" row="11" columnSpan="12" rowSpan="3"/>
+  <frame id="vehicle-instruments" title="Vehicle Instruments" column="12" row="0" columnSpan="20" rowSpan="6"/>
+  <frame id="flight-commands" title="Commands" column="12" row="6" columnSpan="20" rowSpan="8"/>
+  <frame id="mission" title="Mission" column="0" row="14" columnSpan="32" rowSpan="5"/>
+  <frame id="vehicle-systems" title="Systems" column="32" row="0" columnSpan="16" rowSpan="6"/>
+  <frame id="subsystems" title="Subsystems" column="32" row="6" columnSpan="16" rowSpan="4"/>
+  <frame id="power" title="Power" column="32" row="10" columnSpan="16" rowSpan="4"/>
+  <frame id="weapons" title="Weapons" column="32" row="14" columnSpan="16" rowSpan="5"/>
+</dashboard>

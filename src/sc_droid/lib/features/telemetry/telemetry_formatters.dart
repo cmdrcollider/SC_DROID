@@ -9,11 +9,13 @@ String telemetryEnumName(Object value) {
 }
 
 String formatCredits(String value) {
-  if (value.length <= 3) return value;
-  final buffer = StringBuffer();
-  for (var i = 0; i < value.length; i++) {
-    if (i > 0 && (value.length - i) % 3 == 0) buffer.write(',');
-    buffer.write(value[i]);
+  final negative = value.startsWith('-');
+  final digits = negative ? value.substring(1) : value;
+  if (digits.length <= 3) return value;
+  final buffer = StringBuffer(negative ? '-' : '');
+  for (var i = 0; i < digits.length; i++) {
+    if (i > 0 && (digits.length - i) % 3 == 0) buffer.write(',');
+    buffer.write(digits[i]);
   }
   return buffer.toString();
 }

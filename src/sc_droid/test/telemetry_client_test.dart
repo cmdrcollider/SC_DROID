@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -29,6 +30,32 @@ class _TelemetryService extends GameTelemetryServiceBase {
     ServiceCall call,
     ListTriggerableActionsRequest request,
   ) => throw UnimplementedError();
+}
+
+class _AuthenticationFailureService extends _TelemetryService {
+  _AuthenticationFailureService() : super([]);
+
+  @override
+  Stream<TelemetryStreamResponse> telemetryStream(
+    ServiceCall call,
+    TelemetryStreamRequest request,
+  ) => Stream.error(GrpcError.unauthenticated('Invalid test-secret'));
+}
+
+class _OpenStreamService extends _TelemetryService {
+  _OpenStreamService() : super([]);
+
+  final listening = Completer<void>();
+  final cancelled = Completer<void>();
+
+  @override
+  Stream<TelemetryStreamResponse> telemetryStream(
+    ServiceCall call,
+    TelemetryStreamRequest request,
+  ) => StreamController<TelemetryStreamResponse>(
+    onListen: listening.complete,
+    onCancel: cancelled.complete,
+  ).stream;
 }
 
 TelemetryStreamResponse _frame(
@@ -66,6 +93,49 @@ Future<TelemetryClientService> _clientFor(
 }
 
 void main() {
+  test(
+    'reports real authentication errors without exposing the secret',
+    () async {
+      final server = Server.create(services: [_AuthenticationFailureService()]);
+      await server.serve(address: InternetAddress.loopbackIPv4, port: 0);
+      addTearDown(server.shutdown);
+      final client = TelemetryClientService();
+      await client.connect(
+        '127.0.0.1',
+        server.port!,
+        passphrase: 'test-secret',
+      );
+      addTearDown(client.disconnect);
+
+      await expectLater(
+        client.subscribeTelemetry(),
+        emitsError(
+          predicate<GrpcError>((error) {
+            final description = client.describeError(error);
+            return description.contains('Check the telemetry passphrase') &&
+                description.contains('[redacted]') &&
+                !description.contains('test-secret');
+          }),
+        ),
+      );
+    },
+  );
+
+  test('cancelling telemetry stops the upstream gRPC stream', () async {
+    final service = _OpenStreamService();
+    final server = Server.create(services: [service]);
+    await server.serve(address: InternetAddress.loopbackIPv4, port: 0);
+    addTearDown(server.shutdown);
+    final client = TelemetryClientService();
+    await client.connect('127.0.0.1', server.port!, passphrase: 'test');
+    addTearDown(client.disconnect);
+
+    final subscription = client.subscribeTelemetry().listen((_) {});
+    await service.listening.future.timeout(const Duration(seconds: 5));
+    await subscription.cancel();
+    await service.cancelled.future.timeout(const Duration(seconds: 5));
+  });
+
   test('retains contract details until a new revision supplies them', () async {
     final client = await _clientFor([
       [

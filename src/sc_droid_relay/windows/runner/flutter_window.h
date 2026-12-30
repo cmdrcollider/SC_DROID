@@ -7,7 +7,10 @@
 #include <flutter/standard_method_codec.h>
 
 #include <memory>
+#include <string>
+#include <vector>
 
+#include "resource.h"
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
@@ -34,10 +37,13 @@ class FlutterWindow : public Win32Window {
       relay_tray_channel_;
   bool relay_tray_enabled_ = false;
   bool relay_quitting_ = false;
+  int relay_tray_icon_resource_ = IDI_APP_ICON;
   HWND relay_tray_window_ = nullptr;
   UINT taskbar_created_message_ = 0;
+  std::vector<std::wstring> relay_tray_clients_;
 
   bool AddRelayTrayIcon();
+  bool UpdateRelayTrayIcon(int resource);
   void ShowRelayWindow();
   void ShowRelayTrayMenu();
 };

@@ -3,9 +3,11 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../generated/sc/game/telemetry/v1/api.pb.dart';
 import '../../../generated/sc/game/telemetry/v1/types.pb.dart';
+import '../dashboard_emotes.dart';
 import 'dashboard_mode_switch.dart';
 import 'auto_dashboard_panels.dart';
 import '../telemetry_formatters.dart';
+import 'mission_telemetry_widgets.dart';
 import 'telemetry_vitals_widgets.dart';
 
 typedef FirstPersonDesignerCallback = VoidCallback;
@@ -29,6 +31,7 @@ class FirstPersonTelemetryDashboard extends StatelessWidget {
     this.onModeChanged,
     this.selectedMode = DashboardMode.person,
     this.autoStatus,
+    this.showModeControls = true,
   });
 
   final TelemetryStreamResponse frame;
@@ -42,6 +45,7 @@ class FirstPersonTelemetryDashboard extends StatelessWidget {
   final ValueChanged<DashboardMode>? onModeChanged;
   final DashboardMode selectedMode;
   final String? autoStatus;
+  final bool showModeControls;
 
   @override
   Widget build(BuildContext context) {
@@ -56,6 +60,7 @@ class FirstPersonTelemetryDashboard extends StatelessWidget {
             AutoStatusStrip(
               frame: frame,
               onOpenDesigner: onOpenDesigner,
+              showModeControls: showModeControls,
               onModeChanged: (mode) {
                 if (onModeChanged != null) {
                   onModeChanged!(mode);
@@ -72,6 +77,7 @@ class FirstPersonTelemetryDashboard extends StatelessWidget {
               onOpenFlight: onOpenFlight,
               onModeChanged: onModeChanged,
               selectedMode: selectedMode,
+              showModeControls: showModeControls,
             ),
           if (autoStatus != null)
             Padding(
@@ -237,6 +243,7 @@ class _FirstPersonHeader extends StatelessWidget {
     required this.onOpenFlight,
     required this.onModeChanged,
     required this.selectedMode,
+    required this.showModeControls,
   });
 
   final TelemetryStreamResponse frame;
@@ -245,6 +252,7 @@ class _FirstPersonHeader extends StatelessWidget {
   final VoidCallback onOpenFlight;
   final ValueChanged<DashboardMode>? onModeChanged;
   final DashboardMode selectedMode;
+  final bool showModeControls;
 
   @override
   Widget build(BuildContext context) {
@@ -302,30 +310,32 @@ class _FirstPersonHeader extends StatelessWidget {
             Expanded(
               child: _HeaderMetric(label: 'UEC', value: uec),
             ),
-            const SizedBox(width: 12),
-            DashboardModeSwitch(
-              selected: selectedMode,
-              compact: constraints.maxWidth < 560,
-              onChanged: (mode) {
-                if (onModeChanged != null) {
-                  onModeChanged!(mode);
-                } else if (mode == DashboardMode.flight) {
-                  onOpenFlight();
-                }
-              },
-            ),
-            const SizedBox(width: 6),
-            Tooltip(
-              message: 'Open dashboard designer',
-              child: IconButton(
-                onPressed: onOpenDesigner,
-                icon: Icon(
-                  Icons.dashboard_customize,
-                  color: CockpitPalette.of(context).accent,
-                  size: 19,
+            if (showModeControls) ...[
+              const SizedBox(width: 12),
+              DashboardModeSwitch(
+                selected: selectedMode,
+                compact: constraints.maxWidth < 560,
+                onChanged: (mode) {
+                  if (onModeChanged != null) {
+                    onModeChanged!(mode);
+                  } else if (mode == DashboardMode.flight) {
+                    onOpenFlight();
+                  }
+                },
+              ),
+              const SizedBox(width: 6),
+              Tooltip(
+                message: 'Open dashboard designer',
+                child: IconButton(
+                  onPressed: onOpenDesigner,
+                  icon: Icon(
+                    Icons.dashboard_customize,
+                    color: CockpitPalette.of(context).accent,
+                    size: 19,
+                  ),
                 ),
               ),
-            ),
+            ],
           ],
         ),
       ),
@@ -383,39 +393,13 @@ class _PersonPanel extends StatelessWidget {
   final bool shrinkWrap;
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: CockpitPalette.of(context).panel,
-        borderRadius: BorderRadius.circular(CockpitPalette.of(context).radius),
-        border: Border.all(color: CockpitPalette.of(context).border),
-      ),
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        mainAxisSize: shrinkWrap ? MainAxisSize.min : MainAxisSize.max,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 16, color: CockpitPalette.of(context).accent),
-              const SizedBox(width: 7),
-              Text(
-                title,
-                style: TextStyle(
-                  color: CockpitPalette.of(context).muted,
-                  fontSize: 10,
-                  letterSpacing: 1.4,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          if (shrinkWrap) child else Expanded(child: child),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AutoPanel(
+    title: title,
+    icon: icon,
+    cockpitStyle: true,
+    shrinkWrap: shrinkWrap,
+    child: child,
+  );
 }
 
 class _CharacterVitalsPanel extends StatelessWidget {
@@ -650,34 +634,6 @@ class MissionPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final contract = actor?.state.hasTrackedContract() == true
-        ? actor!.state.trackedContract
-        : null;
-    final details = contract?.hasDetails() == true ? contract!.details : null;
-    final title = details?.title.isNotEmpty == true
-        ? details!.title
-        : 'NO ACTIVE CONTRACT';
-    final giver = details?.giverName.isNotEmpty == true
-        ? details!.giverName
-        : '--';
-    final objective = details?.hasCurrentObjective() == true
-        ? details!.currentObjective.text
-        : 'NO ACTIVE OBJECTIVE';
-    final completed = details?.objectivesCompleted ?? 0;
-    final total = details?.objectivesTotal ?? 0;
-
-    String deadline = '--';
-    if (details?.hasEndsAtUnixMs() == true) {
-      final ms = details!.endsAtUnixMs.toInt();
-      final date = DateTime.fromMillisecondsSinceEpoch(
-        ms,
-        isUtc: true,
-      ).toLocal();
-      deadline =
-          '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')} '
-          '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
-    }
-
     return _PersonPanel(
       title: 'MISSION',
       icon: Icons.flag,
@@ -689,7 +645,7 @@ class MissionPanel extends StatelessWidget {
               _LocationBanner(
                 icon: Icons.description,
                 label: 'CONTRACT',
-                value: title,
+                value: MissionTelemetryData(actor).title,
               ),
               const SizedBox(height: 8),
               Container(
@@ -712,14 +668,10 @@ class MissionPanel extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      objective,
-                      style: TextStyle(
-                        color: CockpitPalette.of(context)
-                            .telemetryColor(Colors.white),
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
+                    MissionTelemetryReading(
+                      controlId: MissionTelemetryIds.objective,
+                      actor: actor,
+                      embedded: true,
                     ),
                     const SizedBox(height: 8),
                     Column(
@@ -728,36 +680,24 @@ class MissionPanel extends StatelessWidget {
                         Row(
                           children: [
                             Expanded(
-                              child: Text(
-                                'GIVER  $giver',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: CockpitPalette.of(context)
-                                      .mutedColor(const Color(0xFFA6BAC3)),
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w700,
-                                ),
+                              child: MissionTelemetryReading(
+                                controlId: MissionTelemetryIds.giver,
+                                actor: actor,
+                                embedded: true,
                               ),
                             ),
-                            Text(
-                              '$completed / $total',
-                              style: TextStyle(
-                                color: CockpitPalette.of(context).accent,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                              ),
+                            MissionTelemetryReading(
+                              controlId: MissionTelemetryIds.progress,
+                              actor: actor,
+                              embedded: true,
                             ),
                           ],
                         ),
                         const SizedBox(height: 4),
-                        Text(
-                          'DEADLINE  $deadline',
-                          style: TextStyle(
-                            color: CockpitPalette.of(context).muted,
-                            fontSize: 9,
-                            fontWeight: FontWeight.w700,
-                          ),
+                        MissionTelemetryReading(
+                          controlId: MissionTelemetryIds.deadline,
+                          actor: actor,
+                          embedded: true,
                         ),
                       ],
                     ),
@@ -793,27 +733,6 @@ class _PersonActionDock extends StatefulWidget {
 
 class _PersonActionDockState extends State<_PersonActionDock> {
   String? _status;
-
-  bool _isPersonAction(TriggerableAction action) {
-    final text = '${action.category} ${action.actionName}'.toLowerCase();
-    const excluded = <String>[
-      'turret',
-      'remote',
-      'vehicle',
-      'ship',
-      'flight',
-      'quantum',
-      'weapon',
-      'power',
-      'engine',
-      'shield',
-      'landing',
-      'master',
-    ];
-    if (excluded.any(text.contains)) return false;
-    return text.contains('emote') ||
-        action.category.toLowerCase().contains('social');
-  }
 
   IconData _iconFor(TriggerableAction action) {
     final text = '${action.category} ${action.actionName}'.toLowerCase();
@@ -862,16 +781,7 @@ class _PersonActionDockState extends State<_PersonActionDock> {
 
   @override
   Widget build(BuildContext context) {
-    final emotes = widget.actions
-        .where(_isPersonAction)
-        .toList(growable: false);
-    var visibleEmotes = emotes
-        .where(
-          (action) =>
-              !action.actionName.toLowerCase().contains('helmet') &&
-              !action.actionName.toLowerCase().contains('eva'),
-        )
-        .toList(growable: false);
+    var visibleEmotes = personEmotes(widget.actions);
     if (visibleEmotes.isEmpty && widget.actions.isEmpty && !widget.loading) {
       visibleEmotes = [
         TriggerableAction(actionName: 'p_emote_wave', category: 'Emotes'),
@@ -1041,7 +951,7 @@ class _PersonCommandButton extends StatelessWidget {
       message: action.actionName,
       child: InkWell(
         onTap: onPressed,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(palette.radius),
         child: Container(
           width: width,
           height: 48,

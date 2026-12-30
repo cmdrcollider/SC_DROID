@@ -1,10 +1,25 @@
 import 'package:material_ui/material_ui.dart';
 
-class DashboardControlDrag {
-  const DashboardControlDrag(this.controlId, [this.sourcePanelId]);
+import '../dashboard_layout.dart';
+import '../dashboard_emotes.dart';
+import '../dashboard_weapon_settings.dart';
+import 'systems_dashboard_panel.dart';
 
+class DashboardControlDrag {
+  const DashboardControlDrag(
+    this.controlId, [
+    this.sourcePanelId,
+    this.placement,
+    this.instanceId,
+    this.widgetTypeId,
+  ]);
+
+  /// Instance ID for placed controls, widget type ID for palette controls.
   final String controlId;
   final String? sourcePanelId;
+  final DashboardGridPlacement? placement;
+  final String? instanceId;
+  final String? widgetTypeId;
 }
 
 class DashboardCategoryDrag {
@@ -38,6 +53,7 @@ const dashboardControlGroups = <String, String>{
   'VehicleFlightState':
       'Current mechanical state of the vehicle flight systems',
   'VehicleFlightSettings': 'Pilot-configurable flight control settings',
+  'VehicleFlightCommands': 'Flight commands and vehicle actions',
   'VehiclePowerState': 'Power toggle state for each vehicle system group',
   'VehicleThrusterBoost': 'Afterburner boost state',
   'VehicleShields': 'Shield state of the vehicle',
@@ -56,6 +72,7 @@ const dashboardControlGroups = <String, String>{
   'GameDebugInfo': 'Debug statistics for the game client',
   'NetworkStats': 'Connection from the game client to the game server',
   'TriggerGameAction': 'Game actions available for triggering',
+  dashboardEmoteGroup: 'Player emotes available from the game',
 };
 
 const dashboardControlGroupTitles = <String, String>{
@@ -67,6 +84,7 @@ const dashboardControlGroupTitles = <String, String>{
   'VehicleFlightInstruments': 'Vehicle Flight Instruments',
   'VehicleFlightState': 'Vehicle Flight State',
   'VehicleFlightSettings': 'Vehicle Flight Settings',
+  'VehicleFlightCommands': 'Vehicle Flight Commands',
   'VehiclePowerState': 'Vehicle Power State',
   'VehicleThrusterBoost': 'Vehicle Thruster Boost',
   'VehicleShields': 'Vehicle Shields',
@@ -85,9 +103,29 @@ const dashboardControlGroupTitles = <String, String>{
   'GameDebugInfo': 'Game Debug Info',
   'NetworkStats': 'Network Stats',
   'TriggerGameAction': 'Trigger Game Action',
+  dashboardEmoteGroup: 'Player Emotes',
 };
 
-const dashboardControlSpecs = <DashboardControlSpec>[
+const dashboardFlightCommands = <String, String>{
+  'command-light-amp': 'Light amplification',
+  'command-lights': 'Exterior lights',
+  'command-doors': 'Doors',
+  'command-gear': 'Landing gear',
+  'command-vtol': 'VTOL',
+  'command-transform': 'Transformation',
+  'command-door-lock': 'Door lock',
+  'command-port-lock': 'Port locks',
+  'command-flight-ready': 'Flight ready',
+  'command-quantum': 'Quantum drive',
+  'command-master-mode': 'Master mode',
+  'command-atc': 'ATC request',
+  'command-ping': 'Ping',
+  'command-emergency-exit': 'Emergency exit',
+  'command-eject': 'Eject',
+  'command-self-destruct': 'Self destruct',
+};
+
+const _baseControlSpecs = <DashboardControlSpec>[
   DashboardControlSpec(
     id: 'health',
     group: 'ActorVitals',
@@ -255,6 +293,18 @@ const dashboardControlSpecs = <DashboardControlSpec>[
     group: 'ActorContract',
     label: 'objectives_total',
     icon: Icons.list,
+  ),
+  DashboardControlSpec(
+    id: 'contract-deadline',
+    group: 'ActorContract',
+    label: 'ends_at_unix_ms',
+    icon: Icons.schedule,
+  ),
+  DashboardControlSpec(
+    id: 'contract-progress',
+    group: 'ActorContract',
+    label: 'objective progress',
+    icon: Icons.task_alt,
   ),
   DashboardControlSpec(
     id: 'speed',
@@ -653,6 +703,24 @@ const dashboardControlSpecs = <DashboardControlSpec>[
     icon: Icons.format_list_numbered,
   ),
   DashboardControlSpec(
+    id: 'weapon-settings-status',
+    group: 'WeaponsSettings',
+    label: 'settings status',
+    icon: Icons.tune,
+  ),
+  DashboardControlSpec(
+    id: 'countermeasure-decoy',
+    group: 'Countermeasures',
+    label: 'decoy amount',
+    icon: Icons.scatter_plot,
+  ),
+  DashboardControlSpec(
+    id: 'countermeasure-noise',
+    group: 'Countermeasures',
+    label: 'noise amount',
+    icon: Icons.scatter_plot,
+  ),
+  DashboardControlSpec(
     id: 'weapon-preset-name',
     group: 'WeaponsFrame',
     label: 'preset_name',
@@ -663,48 +731,6 @@ const dashboardControlSpecs = <DashboardControlSpec>[
     group: 'WeaponsSettings',
     label: 'fallback_convergence_distance',
     icon: Icons.gps_fixed,
-  ),
-  DashboardControlSpec(
-    id: 'weapon-magnified-ui',
-    group: 'WeaponsSettings',
-    label: 'magnified_ui',
-    icon: Icons.zoom_in,
-  ),
-  DashboardControlSpec(
-    id: 'weapon-precision-lines',
-    group: 'WeaponsSettings',
-    label: 'precision_lines',
-    icon: Icons.straighten,
-  ),
-  DashboardControlSpec(
-    id: 'weapon-staggered',
-    group: 'WeaponsSettings',
-    label: 'staggered_fire',
-    icon: Icons.format_list_numbered,
-  ),
-  DashboardControlSpec(
-    id: 'weapon-lag-pips',
-    group: 'WeaponsSettings',
-    label: 'use_lag_pips',
-    icon: Icons.timeline,
-  ),
-  DashboardControlSpec(
-    id: 'weapon-single-pips',
-    group: 'WeaponsSettings',
-    label: 'use_single_pips',
-    icon: Icons.filter_tilt_shift,
-  ),
-  DashboardControlSpec(
-    id: 'weapon-fading-pips',
-    group: 'WeaponsSettings',
-    label: 'use_fading_pips',
-    icon: Icons.gradient,
-  ),
-  DashboardControlSpec(
-    id: 'weapon-gimbals',
-    group: 'WeaponsSettings',
-    label: 'gimbals_locked',
-    icon: Icons.control_camera,
   ),
   DashboardControlSpec(
     id: 'weapon-status',
@@ -779,6 +805,12 @@ const dashboardControlSpecs = <DashboardControlSpec>[
     icon: Icons.speed,
   ),
   DashboardControlSpec(
+    id: 'debug-server-fps',
+    group: 'GameDebugInfo',
+    label: 'server.fps',
+    icon: Icons.speed,
+  ),
+  DashboardControlSpec(
     id: 'debug-frame-time',
     group: 'GameDebugInfo',
     label: 'frame_time_ms',
@@ -797,12 +829,43 @@ const dashboardControlSpecs = <DashboardControlSpec>[
     icon: Icons.network_ping,
   ),
   DashboardControlSpec(
+    id: dashboardEmoteCollectionId,
+    group: dashboardEmoteGroup,
+    label: 'All player emotes',
+    icon: Icons.emoji_emotions,
+  ),
+  DashboardControlSpec(
     id: 'actions',
     group: 'TriggerGameAction',
     label: 'TriggerableAction',
     icon: Icons.play_circle,
   ),
 ];
+
+final dashboardControlSpecs = List<DashboardControlSpec>.unmodifiable([
+  ..._baseControlSpecs,
+  for (final entry in dashboardWeaponSettings.entries)
+    DashboardControlSpec(
+      id: entry.key,
+      group: 'WeaponsSettings',
+      label: entry.value.paletteLabel,
+      icon: entry.value.icon,
+    ),
+  for (final entry in systemsDashboardControls.entries)
+    DashboardControlSpec(
+      id: entry.key,
+      group: entry.value.group,
+      label: entry.value.name,
+      icon: entry.value.icon,
+    ),
+  for (final entry in dashboardFlightCommands.entries)
+    DashboardControlSpec(
+      id: entry.key,
+      group: 'VehicleFlightCommands',
+      label: entry.value,
+      icon: Icons.gamepad,
+    ),
+]);
 
 final dashboardControlSpecsById =
     Map<String, DashboardControlSpec>.unmodifiable({
@@ -828,5 +891,14 @@ Map<String, List<DashboardControlSpec>> _groupDashboardControlSpecs() {
 }
 
 DashboardControlSpec? findDashboardControlSpec(String id) {
-  return dashboardControlSpecsById[id];
+  final spec = dashboardControlSpecsById[id];
+  if (spec != null) return spec;
+  final action = dashboardEmoteActionName(id);
+  if (action == null) return null;
+  return DashboardControlSpec(
+    id: id,
+    group: dashboardEmoteGroup,
+    label: dashboardEmoteLabel(action),
+    icon: Icons.emoji_emotions,
+  );
 }

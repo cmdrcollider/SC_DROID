@@ -110,6 +110,17 @@ class GameContractControlCard extends StatelessWidget {
             );
           }
           break;
+        case 'debug-server-fps':
+          if (frame.game.hasDebug() &&
+              frame.game.debug.hasServer() &&
+              frame.game.debug.server.hasFps()) {
+            return DashboardInfoCard(
+              title: title,
+              icon: icon,
+              value: '${frame.game.debug.server.fps.toStringAsFixed(1)} fps',
+            );
+          }
+          break;
         case 'debug-frame-time':
           if (frame.game.hasDebug()) {
             return TelemetryGaugeCard(

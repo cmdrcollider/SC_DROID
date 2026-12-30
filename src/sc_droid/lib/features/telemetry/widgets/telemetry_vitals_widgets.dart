@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../generated/sc/game/telemetry/v1/types.pb.dart';
+import '../dashboard_widget_sizing.dart';
 
 class CompactVitalsGrid extends StatelessWidget {
   const CompactVitalsGrid({
@@ -10,6 +11,33 @@ class CompactVitalsGrid extends StatelessWidget {
     required this.environment,
   });
 
+  final ActorVitals? vitals;
+  final ActorEnvironment? environment;
+
+  @override
+  Widget build(BuildContext context) => CompactTelemetryGrid(
+    tiles: [
+      for (final controlId in CompactVitalTile.controlIds)
+        CompactVitalTile(
+          controlId: controlId,
+          vitals: vitals,
+          environment: environment,
+        ),
+    ],
+  );
+}
+
+class CompactVitalTile extends StatelessWidget {
+  const CompactVitalTile({
+    super.key,
+    required this.controlId,
+    required this.vitals,
+    required this.environment,
+  });
+
+  static const controlIds = dashboardBioEnvControlIds;
+
+  final String controlId;
   final ActorVitals? vitals;
   final ActorEnvironment? environment;
 
@@ -44,20 +72,20 @@ class CompactVitalsGrid extends StatelessWidget {
       3 => 'OVERDOSED',
       _ => '--',
     };
-    final tiles = [
-      gauge(
+    return switch (controlId) {
+      'health' => gauge(
         'HEALTH',
         Icons.favorite,
         vitals?.hasHealth() == true ? vitals!.health : null,
         const Color(0xFFEF5A67),
       ),
-      gauge(
+      'oxygen' => gauge(
         'OXYGEN',
         Icons.air,
         vitals?.hasOxygen() == true ? vitals!.oxygen : null,
         const Color(0xFF55C8F2),
       ),
-      CompactTelemetryTile(
+      'heart_rate' => CompactTelemetryTile(
         label: 'HEART RATE',
         icon: Icons.monitor_heart,
         value: vitals?.hasHeartRate() == true
@@ -65,19 +93,19 @@ class CompactVitalsGrid extends StatelessWidget {
             : '--',
         color: const Color(0xFFEF5A67),
       ),
-      gauge(
+      'thirst' => gauge(
         'THIRST',
         Icons.water_drop,
         vitals?.hasThirst() == true ? vitals!.thirst : null,
         const Color(0xFF66A7FF),
       ),
-      gauge(
+      'hunger' => gauge(
         'HUNGER',
         Icons.restaurant,
         vitals?.hasHunger() == true ? vitals!.hunger : null,
         const Color(0xFFF2A65A),
       ),
-      CompactTelemetryTile(
+      'intoxication_level' => CompactTelemetryTile(
         label: 'INTOXICATION',
         icon: Icons.science,
         value: level == null ? '--' : '$level/3 $intoxicationLabel',
@@ -85,7 +113,7 @@ class CompactVitalsGrid extends StatelessWidget {
         alert: level != null && level > 0,
         progress: level == null ? null : [0.0, 0.5, 0.75, 1.0][level],
       ),
-      CompactTelemetryTile(
+      'body_temperature' => CompactTelemetryTile(
         label: 'BODY TEMP',
         icon: Icons.thermostat,
         value: vitals?.hasBodyTemperature() == true
@@ -93,7 +121,7 @@ class CompactVitalsGrid extends StatelessWidget {
             : '--',
         color: const Color(0xFFF2A65A),
       ),
-      CompactTelemetryTile(
+      'external_temperature' => CompactTelemetryTile(
         label: 'EXT. TEMP',
         icon: Icons.thermostat,
         value: environment?.hasExternalTemperature() == true
@@ -101,7 +129,7 @@ class CompactVitalsGrid extends StatelessWidget {
             : '--',
         color: const Color(0xFFF2A65A),
       ),
-      CompactTelemetryTile(
+      'ambient_radiation_rate' => CompactTelemetryTile(
         label: 'RADIATION',
         icon: Icons.radar,
         value: environment?.hasAmbientRadiationRate() == true
@@ -109,7 +137,7 @@ class CompactVitalsGrid extends StatelessWidget {
             : '--',
         color: const Color(0xFFE0C34B),
       ),
-      CompactTelemetryTile(
+      'breathable_atmosphere' => CompactTelemetryTile(
         label: 'ATMOS',
         icon: environment == null
             ? Icons.air
@@ -128,7 +156,7 @@ class CompactVitalsGrid extends StatelessWidget {
             : const Color(0xFFEF5A67),
         alert: environment != null && !environment!.breathableAtmosphere,
       ),
-      CompactTelemetryTile(
+      'gravity' => CompactTelemetryTile(
         label: 'GRAVITY',
         icon: Icons.downloading,
         value: vitals?.hasGravity() == true
@@ -136,7 +164,7 @@ class CompactVitalsGrid extends StatelessWidget {
             : '--',
         color: CockpitPalette.of(context).muted,
       ),
-      CompactTelemetryTile(
+      'pressure' => CompactTelemetryTile(
         label: 'PRESSURE',
         icon: Icons.speed,
         value: vitals?.hasPressure() == true
@@ -144,9 +172,12 @@ class CompactVitalsGrid extends StatelessWidget {
             : '--',
         color: CockpitPalette.of(context).muted,
       ),
-    ];
-
-    return CompactTelemetryGrid(tiles: tiles);
+      _ => throw ArgumentError.value(
+        controlId,
+        'controlId',
+        'Unknown BIO / ENV control',
+      ),
+    };
   }
 }
 

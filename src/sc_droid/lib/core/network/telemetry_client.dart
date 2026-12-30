@@ -6,12 +6,36 @@ import 'package:grpc/grpc.dart';
 import '../../generated/sc/game/telemetry/v1/api.pbgrpc.dart';
 import '../../generated/sc/game/telemetry/v1/types.pb.dart';
 
+String describeTelemetryError(Object error, {String passphrase = ''}) {
+  final String description;
+  if (error is GrpcError) {
+    final message = error.message;
+    final detail = message == null || message.isEmpty ? '' : ': $message';
+    final hint = switch (error.code) {
+      StatusCode.unauthenticated =>
+        'Authentication failed. Check the telemetry passphrase. ',
+      StatusCode.permissionDenied =>
+        'Access denied. Check the telemetry passphrase and permissions. ',
+      _ => '',
+    };
+    description = '$hint${error.codeName}$detail';
+  } else {
+    description = error.toString();
+  }
+  return passphrase.isEmpty
+      ? description
+      : description.replaceAll(passphrase, '[redacted]');
+}
+
 class TelemetryClientService {
   ClientChannel? _channel;
   GameTelemetryServiceClient? _stub;
   String _passphrase = '';
 
   bool get isConnected => _stub != null;
+
+  String describeError(Object error) =>
+      describeTelemetryError(error, passphrase: _passphrase);
 
   Future<void> connect(
     String host,
@@ -49,7 +73,7 @@ class TelemetryClientService {
           ),
         )
         .map(contracts.apply)
-        .asBroadcastStream();
+        .asBroadcastStream(onCancel: (subscription) => subscription.cancel());
   }
 
   Future<ListTriggerableActionsResponse> listTriggerableActions() {
@@ -80,10 +104,11 @@ class TelemetryClientService {
   }
 
   Future<void> disconnect() async {
-    await _channel?.shutdown();
+    final channel = _channel;
     _channel = null;
     _stub = null;
     _passphrase = '';
+    await channel?.shutdown();
   }
 }
 

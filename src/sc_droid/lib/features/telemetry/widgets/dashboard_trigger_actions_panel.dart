@@ -20,7 +20,7 @@ class TriggerActionsControlPanel extends StatefulWidget {
   final Future<TriggerGameActionResponse> Function(
     TriggerableAction action,
     int holdMs,
-  )
+  )?
   onTrigger;
 
   @override
@@ -31,13 +31,20 @@ class TriggerActionsControlPanel extends StatefulWidget {
 class _TriggerActionsControlPanelState
     extends State<TriggerActionsControlPanel> {
   String? _triggerStatus;
+  final _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
 
   Future<void> _trigger(TriggerableAction action) async {
     setState(() {
       _triggerStatus = 'Triggering ${action.actionName}...';
     });
     try {
-      final response = await widget.onTrigger(
+      final response = await widget.onTrigger!(
         action,
         action.holdable ? 250 : 0,
       );
@@ -109,7 +116,9 @@ class _TriggerActionsControlPanelState
           Expanded(
             child: Scrollbar(
               thumbVisibility: true,
+              controller: _scrollController,
               child: ListView(
+                controller: _scrollController,
                 children: [
                   for (final entry in grouped.entries) ...[
                     Card(
@@ -132,7 +141,9 @@ class _TriggerActionsControlPanelState
                               children: [
                                 for (final action in entry.value)
                                   OutlinedButton.icon(
-                                    onPressed: () => _trigger(action),
+                                    onPressed: widget.onTrigger == null
+                                        ? null
+                                        : () => _trigger(action),
                                     icon: Icon(
                                       action.holdable
                                           ? Icons.touch_app

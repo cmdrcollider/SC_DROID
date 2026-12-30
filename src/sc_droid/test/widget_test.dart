@@ -7,13 +7,20 @@ import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:grpc/grpc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:sc_droid/core/network/host_discovery.dart';
+import 'package:sc_droid/core/network/telemetry_client.dart';
 import 'package:sc_droid/core/theme/app_theme.dart';
 import 'package:sc_droid/core/settings/settings_service.dart';
 import 'package:sc_droid/core/widgets/app_version_title.dart';
+import 'package:sc_droid/features/connection/connection_screen.dart';
+import 'package:sc_droid/features/telemetry/telemetry_app.dart';
+import 'package:sc_droid/features/telemetry/widgets/auto_dashboard_panels.dart';
 import 'package:sc_droid/features/telemetry/widgets/dashboard_mode_switch.dart';
 import 'package:sc_droid/features/telemetry/widgets/telemetry_vitals_widgets.dart';
+import 'package:sc_droid/generated/sc/game/telemetry/v1/api.pb.dart';
 import 'package:sc_droid/generated/sc/game/telemetry/v1/types.pb.dart';
 import 'package:sc_droid/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -37,6 +44,41 @@ class FakeWakelock extends WakelockPlusWindowsPlugin {
   Future<bool> get enabled async => _enabled;
 }
 
+class FakeTelemetryClient extends TelemetryClientService {
+  final streams = <StreamController<TelemetryStreamResponse>>[];
+  String passphrase = '';
+  int disconnects = 0;
+
+  @override
+  Future<void> connect(
+    String host,
+    int port, {
+    required String passphrase,
+  }) async {
+    this.passphrase = passphrase;
+  }
+
+  @override
+  Stream<TelemetryStreamResponse> subscribeTelemetry() {
+    final controller = StreamController<TelemetryStreamResponse>.broadcast();
+    streams.add(controller);
+    return controller.stream;
+  }
+
+  @override
+  String describeError(Object error) =>
+      describeTelemetryError(error, passphrase: passphrase);
+
+  @override
+  Future<ListTriggerableActionsResponse> listTriggerableActions() async =>
+      ListTriggerableActionsResponse();
+
+  @override
+  Future<void> disconnect() async {
+    disconnects++;
+  }
+}
+
 void main() {
   late FakeWakelock wakeLock;
   late Directory settingsDirectory;
@@ -57,6 +99,298 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({});
     wakeLock = FakeWakelock();
     wakelockPlusPlatformInstance = wakeLock;
+  });
+
+  testWidgets(
+    'stream errors and closure return to a persistent connection log',
+    (tester) async {
+      final client = FakeTelemetryClient();
+      addTearDown(() async {
+        for (final stream in client.streams) {
+          await stream.close();
+        }
+      });
+
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          ThemeSelection(
+            selected: AppTheme.standard,
+            onChanged: (_) {},
+            child: MaterialApp(home: TelemetryApp(telemetryClient: client)),
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await tester.pump();
+
+        final passphrase = find.byWidgetPredicate(
+          (widget) =>
+              widget is TextField &&
+              widget.decoration?.labelText == 'Telemetry passphrase',
+        );
+        final host = find.byWidgetPredicate(
+          (widget) =>
+              widget is TextField &&
+              widget.decoration?.labelText == 'Host IP (e.g. 192.168.1.42)',
+        );
+        await tester.enterText(passphrase, 'secret-typo');
+        await tester.enterText(host, '127.0.0.1');
+
+        Future<void> connect() async {
+          await tester.ensureVisible(find.text('Link'));
+          for (var i = 0; i < 50; i++) {
+            final button = tester.widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Link'),
+            );
+            if (button.onPressed != null) break;
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+            await tester.pump();
+          }
+          await tester.tap(find.text('Link'));
+          for (
+            var i = 0;
+            i < 50 && find.byTooltip('Disconnect').evaluate().isEmpty;
+            i++
+          ) {
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+            await tester.pump();
+          }
+          expect(find.byTooltip('Disconnect'), findsOneWidget);
+        }
+
+        String logText() => tester
+            .widget<SelectableText>(
+              find.descendant(
+                of: find.byKey(const ValueKey('connection-log')),
+                matching: find.byType(SelectableText),
+              ),
+            )
+            .data!;
+
+        Future<void> showLog() async {
+          final title = find.text('Connection log');
+          await tester.ensureVisible(title);
+          await tester.tap(title);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+        }
+
+        await connect();
+        client.streams.last.add(TelemetryStreamResponse());
+        await tester.pump();
+        await tester.pump();
+        client.streams.last.addError(
+          GrpcError.unauthenticated('Invalid secret-typo'),
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('Connection log'), findsOneWidget);
+        await showLog();
+        expect(logText(), contains('Check the telemetry passphrase'));
+        expect(logText(), contains('Invalid [redacted]'));
+        expect(logText(), isNot(contains('secret-typo')));
+        expect(logText(), isNot(contains('connection closed by the host')));
+        expect(client.disconnects, 1);
+
+        await connect();
+        await client.streams.last.close();
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('Connection log'), findsOneWidget);
+        await showLog();
+        expect(logText(), contains('Check the telemetry passphrase'));
+        expect(logText(), contains('Telemetry connection closed by the host'));
+        expect(client.disconnects, 2);
+
+        await connect();
+        client.streams.last.addError(
+          GrpcError.unavailable('Connection forcibly closed by peer'),
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('Connection log'), findsOneWidget);
+        await showLog();
+        expect(logText(), contains('UNAVAILABLE'));
+        expect(logText(), contains('Connection forcibly closed by peer'));
+        expect(client.disconnects, 3);
+
+        await tester.pumpWidget(const SizedBox());
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await tester.pump();
+      });
+    },
+  );
+
+  testWidgets('connection log is below controls, collapsible and scrollable', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final client = FakeTelemetryClient();
+    await tester.pumpWidget(
+      ThemeSelection(
+        selected: AppTheme.standard,
+        onChanged: (_) {},
+        child: MaterialApp(
+          home: ConnectionScreen(
+            telemetryClient: client,
+            onConnected: () {},
+            onPreviewDemo: () {},
+            log: List.generate(20, (index) => 'Connection error $index'),
+            onLog: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final log = find.byKey(const ValueKey('connection-log'));
+    final title = find.text('Connection log');
+    expect(
+      tester.getTopLeft(title).dy,
+      greaterThan(tester.getBottomLeft(find.text('Link')).dy),
+    );
+    expect(log, findsNothing);
+    await tester.ensureVisible(title);
+    await tester.tap(title);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.ensureVisible(log);
+    await tester.pump();
+    final scroll = tester.widget<SingleChildScrollView>(log).controller!;
+    expect(scroll.position.maxScrollExtent, greaterThan(0));
+    expect(scroll.offset, scroll.position.maxScrollExtent);
+    await tester.drag(log, const Offset(0, 70));
+    await tester.pump();
+    expect(scroll.offset, lessThan(scroll.position.maxScrollExtent));
+
+    await tester.ensureVisible(title);
+    await tester.tap(title);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(log, findsNothing);
+    await tester.tap(title);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(log, findsOneWidget);
+    expect(scroll.offset, scroll.position.maxScrollExtent);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('connection layout fills height and log fills width', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1264, 711);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      ThemeSelection(
+        selected: AppTheme.standard,
+        onChanged: (_) {},
+        child: MaterialApp(
+          home: ConnectionScreen(
+            telemetryClient: FakeTelemetryClient(),
+            onConnected: () {},
+            onPreviewDemo: () {},
+            log: const [],
+            onLog: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final tile = find.byType(ExpansionTile);
+    expect(tester.getBottomLeft(tile).dy, closeTo(691, 1));
+    expect(find.byKey(const ValueKey('connection-log')), findsNothing);
+
+    await tester.tap(find.text('Connection log'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final panel = find.byKey(const ValueKey('connection-log-panel'));
+    expect(tester.getSize(panel).width, closeTo(tester.getSize(tile).width, 1));
+    final message = find.descendant(
+      of: panel,
+      matching: find.byType(SelectableText),
+    );
+    expect(
+      tester.getSize(message).width,
+      closeTo(tester.getSize(panel).width - 22, 1),
+    );
+    expect(tester.getBottomLeft(tile).dy, closeTo(691, 1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('host list fills remaining height and responds to resizing', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1208, 768);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final hosts = List.generate(
+      6,
+      (index) => TelemetryHost(
+        name: 'Host $index',
+        ip: '192.168.1.${index + 1}',
+        port: 2943,
+      ),
+    );
+    await tester.pumpWidget(
+      ThemeSelection(
+        selected: AppTheme.milspec,
+        onChanged: (_) {},
+        child: MaterialApp(
+          theme: buildAppTheme(AppTheme.milspec),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(1.25)),
+            child: child!,
+          ),
+          home: ConnectionScreen(
+            telemetryClient: FakeTelemetryClient(),
+            onConnected: () {},
+            onPreviewDemo: () {},
+            log: const [],
+            onLog: (_) {},
+            hostsStream: Stream.value(hosts),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final hostArea = find.byKey(const ValueKey('discovered-hosts'));
+    final divider = find.byKey(const ValueKey('connection-controls-divider'));
+    final initialHeight = tester.getSize(hostArea).height;
+    expect(initialHeight, greaterThan(200));
+    expect(
+      tester.getBottomLeft(hostArea).dy,
+      closeTo(tester.getTopLeft(divider).dy, 1),
+    );
+    expect(
+      tester.getBottomLeft(find.text('Host 1')).dy,
+      lessThan(tester.getBottomLeft(hostArea).dy),
+    );
+
+    final list = find.descendant(of: hostArea, matching: find.byType(ListView));
+    await tester.drag(list, const Offset(0, -1000));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Host 5'), findsOneWidget);
+
+    await tester.tap(find.text('Connection log'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.getSize(hostArea).height, closeTo(initialHeight - 110, 2));
+    expect(
+      tester.getBottomLeft(hostArea).dy,
+      closeTo(tester.getTopLeft(divider).dy, 1),
+    );
+
+    tester.view.physicalSize = const Size(1208, 920);
+    await tester.pump();
+    expect(tester.getSize(hostArea).height, closeTo(initialHeight + 42, 2));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(
@@ -360,11 +694,17 @@ void main() {
     void expectAligned(String title) {
       double baseline(String text) {
         final paragraph = tester.renderObject<RenderParagraph>(find.text(text));
-        return tester.getTopLeft(find.text(text)).dy +
-            paragraph.getDryBaseline(
-              paragraph.constraints,
-              TextBaseline.alphabetic,
-            )!;
+        return paragraph
+            .localToGlobal(
+              Offset(
+                0,
+                paragraph.getDryBaseline(
+                  paragraph.constraints,
+                  TextBaseline.alphabetic,
+                )!,
+              ),
+            )
+            .dy;
       }
 
       expect(baseline('v9.8.7'), closeTo(baseline(title), 0.1));
@@ -380,17 +720,35 @@ void main() {
     await tester.pumpWidget(const MyApp());
     await tester.pump();
 
-    expect(find.text('SC_DROID // LINK'), findsOneWidget);
+    expect(find.text('[SC_DROID]'), findsOneWidget);
+    expect(find.text('LINK'), findsOneWidget);
     expect(find.text('v9.8.7'), findsOneWidget);
-    expectAligned('SC_DROID // LINK');
+    expectAligned('[SC_DROID]');
+    expect(
+      tester.getRect(find.text('v9.8.7')).right,
+      lessThanOrEqualTo(
+        tester.getRect(find.byTooltip('Select theme')).left + 0.01,
+      ),
+    );
+    expect(
+      tester.getRect(find.byTooltip('Select theme')).right,
+      lessThanOrEqualTo(tester.getRect(find.text('LINK')).left + 0.01),
+    );
     expect(find.text('Telemetry passphrase'), findsOneWidget);
 
     await tester.tap(find.text('Dashboard preview'));
     await tester.pump();
     await tester.pump();
-    expect(find.text('SC_DROID // TELEMETRY'), findsOneWidget);
+    expect(find.text('[SC_DROID]'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.text('Adapt'),
+      ),
+      findsNothing,
+    );
     expect(find.text('v9.8.7'), findsOneWidget);
-    expectAligned('SC_DROID // TELEMETRY');
+    expectAligned('[SC_DROID]');
   });
 
   testWidgets('App version remains readable in a narrow header', (
@@ -426,7 +784,13 @@ void main() {
     await tester.tap(find.byTooltip('Dashboard preview'));
     await tester.pump();
     await tester.pump();
-    expect(find.text('SC_DROID // TELEMETRY'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.text('Adapt'),
+      ),
+      findsNothing,
+    );
     expect(
       CockpitPalette.of(tester.element(find.byType(Scaffold).first)).accent,
       CockpitPalette.industrial.accent,
@@ -437,6 +801,287 @@ void main() {
           .didExceedMaxLines,
       isFalse,
     );
+  });
+
+  for (final width in [320.0, 500.0, 700.0, 800.0, 1100.0, 1200.0]) {
+    testWidgets(
+      'app bar navigates dashboards without a redundant title at $width',
+      (tester) async {
+        tester.view.physicalSize = Size(width, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        PackageInfo.setMockInitialValues(
+          appName: 'SC_DROID',
+          packageName: 'sc_droid',
+          version: '0.0.1',
+          buildNumber: '1',
+          buildSignature: '',
+        );
+        final client = FakeTelemetryClient();
+        await tester.pumpWidget(
+          ThemeSelection(
+            selected: AppTheme.standard,
+            onChanged: (_) {},
+            child: MaterialApp(home: TelemetryApp(telemetryClient: client)),
+          ),
+        );
+        await tester.pump();
+        await tester.tap(
+          width < 700
+              ? find.byTooltip('Dashboard preview')
+              : find.text('Dashboard preview'),
+        );
+        await tester.pumpAndSettle();
+
+        final appBar = find.byType(AppBar);
+        final navigation = find.descendant(
+          of: appBar,
+          matching: find.byType(DashboardModeSwitch),
+        );
+        expect(navigation, findsOneWidget);
+        expect(find.byType(DashboardModeSwitch), findsOneWidget);
+        expect(
+          tester.getRect(navigation).right,
+          lessThanOrEqualTo(tester.getRect(find.byTooltip('Disconnect')).left),
+        );
+        if (width >= 1100) {
+          final label = tester.renderObject<RenderParagraph>(
+            find.text('ADAPT'),
+          );
+          expect(
+            label.size.height,
+            lessThanOrEqualTo(label.preferredLineHeight + 1),
+          );
+        }
+        for (final entry in [
+          (DashboardMode.auto, 'Adapt', 'Adapt'),
+          (DashboardMode.person, 'Person', 'Person'),
+          (DashboardMode.flight, 'Pilot', 'Pilot'),
+          (DashboardMode.designer, 'Dashboard designer', 'Dashboard Designer'),
+        ]) {
+          await tester.tap(find.byTooltip(entry.$2));
+          await tester.pumpAndSettle();
+          expect(
+            find.descendant(of: appBar, matching: find.text(entry.$3)),
+            findsNothing,
+          );
+          expect(
+            tester.getSize(find.byType(AppVersionTitle)).width,
+            greaterThan(40),
+          );
+          final appTitle = tester.getRect(find.text('[SC_DROID]'));
+          final version = tester.getRect(find.text('v0.0.1'));
+          final theme = tester.getRect(find.byTooltip('Select theme'));
+          expect(appTitle.right, lessThanOrEqualTo(version.left));
+          expect(version.right, lessThanOrEqualTo(theme.left));
+          expect(
+            theme.right,
+            lessThanOrEqualTo(tester.getRect(navigation).left),
+          );
+          expect(
+            tester.widget<DashboardModeSwitch>(navigation).selected,
+            entry.$1,
+          );
+          expect(find.byType(DashboardModeSwitch), findsOneWidget);
+          expect(find.byTooltip('Open dashboard designer'), findsNothing);
+          expect(tester.takeException(), isNull);
+        }
+        expect(find.byTooltip('Edit dashboard'), findsOneWidget);
+        await tester.tap(find.byTooltip('Edit dashboard'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Adapt'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Dashboard designer'));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Edit dashboard'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('panel shell spacing is uniform across styles', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 200,
+                child: AutoPanel(
+                  key: ValueKey('regular-panel'),
+                  title: 'Commands',
+                  icon: Icons.gamepad,
+                  shrinkWrap: true,
+                  child: SizedBox(key: ValueKey('regular-content'), height: 20),
+                ),
+              ),
+              SizedBox(
+                width: 200,
+                child: AutoPanel(
+                  key: ValueKey('cockpit-panel'),
+                  title: 'Vitals',
+                  icon: Icons.favorite,
+                  shrinkWrap: true,
+                  cockpitStyle: true,
+                  child: SizedBox(key: ValueKey('cockpit-content'), height: 20),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final regularPanel = tester.getRect(
+      find.byKey(const ValueKey('regular-panel')),
+    );
+    final cockpitPanel = tester.getRect(
+      find.byKey(const ValueKey('cockpit-panel')),
+    );
+    final regularContent = tester.getRect(
+      find.byKey(const ValueKey('regular-content')),
+    );
+    final cockpitContent = tester.getRect(
+      find.byKey(const ValueKey('cockpit-content')),
+    );
+    expect(regularContent.left - regularPanel.left, 9);
+    expect(cockpitContent.left - cockpitPanel.left, 9);
+    expect(regularContent.top - regularPanel.top, 31);
+    expect(cockpitContent.top - cockpitPanel.top, 31);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Standard buttons and panels use tight rounded corners', (
+    tester,
+  ) async {
+    final theme = buildAppTheme(AppTheme.standard);
+    final expected = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(CockpitPalette.industrial.radius),
+    );
+    for (final style in [
+      theme.filledButtonTheme.style,
+      theme.elevatedButtonTheme.style,
+      theme.outlinedButtonTheme.style,
+      theme.textButtonTheme.style,
+      theme.segmentedButtonTheme.style,
+    ]) {
+      expect(style?.shape?.resolve({}), expected);
+    }
+    expect(theme.cardTheme.shape, expected);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: theme,
+        home: const Scaffold(
+          body: AutoPanel(
+            title: 'Panel',
+            icon: Icons.dashboard,
+            shrinkWrap: true,
+            child: SizedBox(height: 20),
+          ),
+        ),
+      ),
+    );
+    final container = tester.widget<Container>(
+      find
+          .descendant(
+            of: find.byType(AutoPanel),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    expect(
+      (container.decoration! as BoxDecoration).borderRadius,
+      BorderRadius.circular(CockpitPalette.industrial.radius),
+    );
+  });
+
+  testWidgets('Standard cockpit panels match the relay surface palette', (
+    tester,
+  ) async {
+    final theme = buildAppTheme(AppTheme.standard);
+    final relayColors = ColorScheme.fromSeed(
+      seedColor: const Color(0xFF00A7A7),
+      brightness: Brightness.dark,
+    );
+    final palette = theme.extension<CockpitPalette>()!;
+    expect(palette.background, relayColors.surface);
+    expect(palette.header, relayColors.surfaceContainerHigh);
+    expect(palette.tile, relayColors.surfaceContainerHigh);
+    expect(palette.border, relayColors.outlineVariant);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: theme,
+        home: const Scaffold(
+          body: AutoPanel(
+            title: 'Panel',
+            icon: Icons.dashboard,
+            shrinkWrap: true,
+            child: SizedBox(height: 20),
+          ),
+        ),
+      ),
+    );
+    final container = tester.widget<Container>(
+      find
+          .descendant(
+            of: find.byType(AutoPanel),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    expect(
+      (container.decoration! as BoxDecoration).color,
+      relayColors.surfaceContainerLow,
+    );
+  });
+
+  testWidgets('theme selector remains icon-only across themes', (tester) async {
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const MyApp());
+    await tester.pump();
+
+    void expectIconOnly() {
+      final selector = find.byType(ThemeSelector);
+      final button = tester.widget<IconButton>(
+        find.descendant(of: selector, matching: find.byType(IconButton)),
+      );
+      expect(button.style, isNull);
+      expect(
+        find.descendant(
+          of: selector,
+          matching: find.byType(CockpitScreenEffect),
+        ),
+        findsNothing,
+      );
+    }
+
+    Future<void> select(String name) async {
+      await tester.tap(find.byTooltip('Select theme'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.text(name));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    expectIconOnly();
+    await select('Milspec');
+    expectIconOnly();
+    await tester.tap(find.byTooltip('Dashboard preview'));
+    await tester.pump();
+    await tester.pump();
+    expectIconOnly();
+    await select('Industrial');
+    expectIconOnly();
+    await select('Standard');
+    expectIconOnly();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Theme selection applies to both screens and survives restart', (
@@ -487,7 +1132,7 @@ void main() {
     await tester.tap(find.text('Standard'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('SC_DROID // TELEMETRY'), findsOneWidget);
+    expect(find.byTooltip('Adapt'), findsOneWidget);
     expect(
       CockpitPalette.of(appContext()).accent,
       CockpitPalette.standard.accent,
@@ -551,7 +1196,7 @@ void main() {
     await tester.tap(find.byTooltip('Dashboard preview'));
     await tester.pump();
     await tester.pump();
-    expect(find.text('SC_DROID // TELEMETRY'), findsOneWidget);
+    expect(find.byTooltip('Adapt'), findsOneWidget);
     expect(
       find.byWidgetPredicate(
         (widget) =>
@@ -563,7 +1208,7 @@ void main() {
       findsWidgets,
     );
 
-    await tester.tap(find.byTooltip('Flight'));
+    await tester.tap(find.byTooltip('Pilot'));
     await tester.pump();
     expect(find.text('FLIGHT CORE'), findsOneWidget);
     expect(CockpitPalette.of(appContext()).panel, CockpitPalette.milspec.panel);
@@ -621,7 +1266,7 @@ void main() {
     await tester.pump();
     tester.view.physicalSize = const Size(800, 600);
     await tester.pump();
-    await tester.tap(find.byTooltip('Flight'));
+    await tester.tap(find.byTooltip('Pilot'));
     await tester.pump();
     expect(
       tester
@@ -633,7 +1278,7 @@ void main() {
     );
     expect(
       find.ancestor(
-        of: find.byTooltip('Flight'),
+        of: find.byTooltip('Pilot'),
         matching: find.byType(CockpitScreenEffect),
       ),
       findsOneWidget,

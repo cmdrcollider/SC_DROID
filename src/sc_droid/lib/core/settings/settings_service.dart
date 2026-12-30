@@ -6,15 +6,26 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class SettingsService {
   SettingsService()
-    : this._(null, Platform.isWindows, const FlutterSecureStorage());
+    : this._(null, null, Platform.isWindows, const FlutterSecureStorage());
 
   @visibleForTesting
   SettingsService.forTesting({
     required File file,
     required FlutterSecureStorage secureStorage,
-  }) : this._(file, true, secureStorage);
+  }) : this._(file, null, true, secureStorage);
 
-  SettingsService._(this._fileOverride, this._isWindows, this._secureStorage);
+  @visibleForTesting
+  SettingsService.forTestingLocalAppData({
+    required String localAppData,
+    required FlutterSecureStorage secureStorage,
+  }) : this._(null, localAppData, true, secureStorage);
+
+  SettingsService._(
+    this._fileOverride,
+    this._localAppDataOverride,
+    this._isWindows,
+    this._secureStorage,
+  );
 
   static const String _fileName = 'settings.ini';
   static const String _passphraseKey = 'scdroid.passphrase';
@@ -23,23 +34,28 @@ class SettingsService {
   static File? debugSettingsFile;
 
   final File? _fileOverride;
+  final String? _localAppDataOverride;
   final bool _isWindows;
   final FlutterSecureStorage _secureStorage;
 
   File get file {
     final override = _fileOverride ?? debugSettingsFile;
     if (override != null) return override;
+    return _fileInFolder(_isWindows ? 'sc_droid' : 'scdroid');
+  }
+
+  File _fileInFolder(String folder) {
     final root = _isWindows
-        ? Platform.environment['LOCALAPPDATA']
+        ? _localAppDataOverride ?? Platform.environment['LOCALAPPDATA']
         : Platform.environment['APPDATA'];
 
     late final Directory directory;
     if (root != null && root.isNotEmpty) {
-      directory = Directory('$root${Platform.pathSeparator}scdroid');
+      directory = Directory('$root${Platform.pathSeparator}$folder');
     } else {
       final home = Platform.environment['HOME'] ?? '.';
       directory = Directory(
-        '$home${Platform.pathSeparator}.config${Platform.pathSeparator}scdroid',
+        '$home${Platform.pathSeparator}.config${Platform.pathSeparator}$folder',
       );
     }
 
@@ -90,7 +106,11 @@ class SettingsService {
     final settingsFile = file;
     await settingsFile.parent.create(recursive: true);
 
-    final values = await _read();
+    var values = await _read();
+    if (_isWindows && values.containsKey(_legacyPassphraseKey)) {
+      await get('Authentication', 'Passphrase');
+      values = await _read();
+    }
     values['[$section].$key'] = value;
     await settingsFile.writeAsString(_serialize(values));
   }

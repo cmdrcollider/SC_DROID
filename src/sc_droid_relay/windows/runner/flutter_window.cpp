@@ -1,7 +1,11 @@
 #include "flutter_window.h"
 
+#include <algorithm>
 #include <optional>
 #include <shellapi.h>
+#include <string>
+#include <utility>
+#include <variant>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "resource.h"
@@ -10,8 +14,9 @@ namespace {
 constexpr UINT kRelayTrayMessage = WM_APP + 1;
 constexpr UINT kRelayTrayIconId = 1;
 constexpr UINT kRelayOpen = 0x7101;
-constexpr UINT kRelayMinimize = 0x7102;
+constexpr UINT kRelayMinimizeToTray = 0x7102;
 constexpr UINT kRelayExit = 0x7103;
+constexpr UINT kRelayClient = 0x7104;
 }  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -54,9 +59,6 @@ bool FlutterWindow::OnCreate() {
             return;
           }
           relay_tray_enabled_ = true;
-          if (IsIconic(GetHandle())) {
-            ShowWindow(GetHandle(), SW_HIDE);
-          }
           result->Success();
         } else if (call.method_name() == "show") {
           ShowRelayWindow();
@@ -67,6 +69,49 @@ bool FlutterWindow::OnCreate() {
             return;
           }
           ShowWindow(GetHandle(), SW_HIDE);
+          result->Success();
+        } else if (call.method_name() == "setIconState") {
+          const auto* state = call.arguments()
+                                  ? std::get_if<std::string>(call.arguments())
+                                  : nullptr;
+          int resource = 0;
+          if (state && *state == "normal") resource = IDI_APP_ICON;
+          if (state && *state == "error") resource = IDI_TRAY_ERROR;
+          if (state && *state == "connected") resource = IDI_TRAY_CONNECTED;
+          if (!resource) {
+            result->Error("invalid_arguments", "Invalid relay tray icon state");
+          } else if (!relay_tray_enabled_ || !UpdateRelayTrayIcon(resource)) {
+            result->Error("tray_unavailable", "Could not update the tray icon");
+          } else {
+            relay_tray_icon_resource_ = resource;
+            result->Success();
+          }
+        } else if (call.method_name() == "setClientAddresses") {
+          if (!relay_tray_enabled_) {
+            result->Error("tray_unavailable", "The relay tray is unavailable");
+            return;
+          }
+          const auto* addresses = call.arguments()
+                                      ? std::get_if<flutter::EncodableList>(
+                                            call.arguments())
+                                      : nullptr;
+          if (!addresses) {
+            result->Error("invalid_arguments", "Expected a list of client IP addresses");
+            return;
+          }
+          std::vector<std::wstring> clients;
+          for (const auto& value : *addresses) {
+            const auto* address = std::get_if<std::string>(&value);
+            if (!address || address->empty() ||
+                !std::all_of(address->begin(), address->end(), [](char ch) {
+                  return (ch >= '0' && ch <= '9') || ch == '.';
+                })) {
+              result->Error("invalid_arguments", "Expected IPv4 client addresses");
+              return;
+            }
+            clients.emplace_back(address->begin(), address->end());
+          }
+          relay_tray_clients_ = std::move(clients);
           result->Success();
         } else if (call.method_name() == "quit") {
           relay_quitting_ = true;
@@ -123,8 +168,9 @@ bool FlutterWindow::AddRelayTrayIcon() {
   icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
   icon.uCallbackMessage = kRelayTrayMessage;
   icon.hIcon = static_cast<HICON>(LoadImage(
-      GetModuleHandle(nullptr), MAKEINTRESOURCE(IDI_APP_ICON), IMAGE_ICON,
-      GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
+      GetModuleHandle(nullptr), MAKEINTRESOURCE(relay_tray_icon_resource_),
+      IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+      LR_SHARED));
   if (!icon.hIcon) {
     return false;
   }
@@ -134,6 +180,18 @@ bool FlutterWindow::AddRelayTrayIcon() {
   }
   relay_tray_window_ = icon.hWnd;
   return true;
+}
+
+bool FlutterWindow::UpdateRelayTrayIcon(int resource) {
+  NOTIFYICONDATA icon{};
+  icon.cbSize = sizeof(icon);
+  icon.hWnd = relay_tray_window_;
+  icon.uID = kRelayTrayIconId;
+  icon.uFlags = NIF_ICON;
+  icon.hIcon = static_cast<HICON>(LoadImage(
+      GetModuleHandle(nullptr), MAKEINTRESOURCE(resource), IMAGE_ICON,
+      GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
+  return icon.hIcon && Shell_NotifyIcon(NIM_MODIFY, &icon);
 }
 
 void FlutterWindow::ShowRelayWindow() {
@@ -148,10 +206,31 @@ void FlutterWindow::ShowRelayTrayMenu() {
                L"SC_DROID Relay", MB_OK | MB_ICONERROR);
     return;
   }
-  if (!AppendMenu(menu, MF_STRING, kRelayOpen, L"Open") ||
-      !AppendMenu(menu, MF_STRING, kRelayMinimize, L"Minimize") ||
-      !AppendMenu(menu, MF_SEPARATOR, 0, nullptr) ||
-      !AppendMenu(menu, MF_STRING, kRelayExit, L"Exit")) {
+  bool success = AppendMenu(menu, MF_STRING, kRelayOpen, L"Open") &&
+                 AppendMenu(menu, MF_STRING, kRelayMinimizeToTray,
+                            L"Minimize to Tray");
+  if (success && !relay_tray_clients_.empty()) {
+    HMENU clients = CreatePopupMenu();
+    if (!clients) {
+      success = false;
+    } else {
+      for (const auto& address : relay_tray_clients_) {
+        if (!AppendMenu(clients, MF_STRING, kRelayClient, address.c_str())) {
+          success = false;
+          break;
+        }
+      }
+      if (success) {
+        success = AppendMenu(menu, MF_POPUP | MF_STRING,
+                             reinterpret_cast<UINT_PTR>(clients),
+                             L"Active Connections");
+      }
+      if (!success) DestroyMenu(clients);
+    }
+  }
+  success = success && AppendMenu(menu, MF_SEPARATOR, 0, nullptr) &&
+            AppendMenu(menu, MF_STRING, kRelayExit, L"Exit");
+  if (!success) {
     DestroyMenu(menu);
     MessageBox(GetHandle(), L"Could not create the relay tray menu.",
                L"SC_DROID Relay", MB_OK | MB_ICONERROR);
@@ -185,19 +264,13 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       relay_tray_channel_->InvokeMethod("exitRequested", nullptr);
       return 0;
     }
-    if (message == WM_SYSCOMMAND && (wparam & 0xFFF0) == SC_MINIMIZE) {
-      ShowWindow(hwnd, SW_HIDE);
-      return 0;
-    }
-    if (message == WM_SIZE && wparam == SIZE_MINIMIZED) {
-      ShowWindow(hwnd, SW_HIDE);
-    }
     if (message == WM_COMMAND) {
       switch (LOWORD(wparam)) {
         case kRelayOpen:
+        case kRelayClient:
           ShowRelayWindow();
           return 0;
-        case kRelayMinimize:
+        case kRelayMinimizeToTray:
           ShowWindow(hwnd, SW_HIDE);
           return 0;
         case kRelayExit:

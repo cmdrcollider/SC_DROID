@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals;
@@ -8,10 +7,13 @@ import '../../../core/theme/app_theme.dart';
 import '../../../generated/sc/game/telemetry/v1/api.pb.dart';
 import '../../../generated/sc/game/telemetry/v1/types.pb.dart';
 import '../telemetry_formatters.dart';
+import '../dashboard_widget_sizing.dart';
 import 'telemetry_vitals_widgets.dart';
 import 'auto_dashboard_panels.dart';
 import 'dashboard_mode_switch.dart';
 import 'first_person_dashboard.dart' show MissionPanel;
+import 'flight_instrument_tile.dart';
+import 'compact_power_controls.dart';
 import 'vehicle_controls.dart';
 
 typedef FlightDesignerCallback = VoidCallback;
@@ -26,18 +28,6 @@ const _powerControls = [
   'gravity-generators',
   'power-sensors',
   'shield-generators',
-  'shield-emitter',
-];
-
-const _autoPowerControls = [
-  'powerplants',
-  'power-weapons',
-  'engines',
-  'shield-generators',
-  'coolers',
-  'gravity-generators',
-  'power-sensors',
-  'life-support',
   'shield-emitter',
 ];
 
@@ -65,6 +55,9 @@ class FlightTelemetryDashboard extends StatefulWidget {
     this.actionError,
     this.onRefreshActions,
     this.onTriggerAutoAction,
+    this.showModeControls = true,
+    this.powerState,
+    this.weaponSettingsController,
   });
 
   final TelemetryStreamResponse frame;
@@ -77,6 +70,9 @@ class FlightTelemetryDashboard extends StatefulWidget {
   final String? actionError;
   final VoidCallback? onRefreshActions;
   final AutoActionCallback? onTriggerAutoAction;
+  final bool showModeControls;
+  final CompactPowerState? powerState;
+  final WeaponSettingsController? weaponSettingsController;
 
   @override
   State<FlightTelemetryDashboard> createState() =>
@@ -85,110 +81,8 @@ class FlightTelemetryDashboard extends StatefulWidget {
 
 class _FlightTelemetryDashboardState extends State<FlightTelemetryDashboard> {
   bool _showFlightSystems = false;
-  bool _powerBusy = false;
-  String? _powerStatus;
-  bool _powerFailed = false;
-  bool? _thrusterTarget;
-  Timer? _thrusterTimeout;
 
-  @override
-  void didUpdateWidget(covariant FlightTelemetryDashboard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final frame = widget.frame;
-    if (_thrusterTarget != null &&
-        frame.hasVehicle() &&
-        frame.vehicle.hasState() &&
-        frame.vehicle.state.hasPower() &&
-        frame.vehicle.state.power.engines == _thrusterTarget) {
-      _thrusterTimeout?.cancel();
-      _thrusterTarget = null;
-      if (!_powerBusy) _powerStatus = 'Thruster power updated';
-    }
-  }
-
-  @override
-  void dispose() {
-    _thrusterTimeout?.cancel();
-    super.dispose();
-  }
-
-  void _clearThrusterTarget() {
-    _thrusterTimeout?.cancel();
-    _thrusterTarget = null;
-  }
-
-  Future<void> _triggerPower(
-    TriggerableAction action, {
-    bool? thrusterTarget,
-  }) async {
-    final onTrigger = widget.onTriggerAutoAction;
-    if (_powerBusy || onTrigger == null) return;
-    setState(() {
-      _powerBusy = true;
-      if (thrusterTarget != null) _thrusterTarget = thrusterTarget;
-      _powerStatus = 'Sending ${action.actionName}...';
-      _powerFailed = false;
-    });
-    try {
-      final response = await onTrigger(action, 0);
-      if (!mounted) return;
-      final status = telemetryEnumName(response.status);
-      final message =
-          '${action.actionName}: $status'
-          '${response.message.isEmpty ? '' : ': ${response.message}'}';
-      final failed =
-          response.status !=
-          TriggerGameActionStatus.TRIGGER_GAME_ACTION_STATUS_OK;
-      setState(() {
-        _powerStatus = message;
-        _powerFailed = failed;
-        if (failed && thrusterTarget != null) _clearThrusterTarget();
-      });
-      if (failed) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(message)));
-      } else if (thrusterTarget != null && _thrusterTarget != null) {
-        setState(() => _powerStatus = 'Waiting for thruster telemetry...');
-        _thrusterTimeout = Timer(const Duration(seconds: 20), () {
-          if (!mounted || _thrusterTarget == null) return;
-          const message = 'Thruster state did not update; check telemetry.';
-          setState(() {
-            _clearThrusterTarget();
-            _powerStatus = message;
-            _powerFailed = true;
-          });
-          ScaffoldMessenger.of(context)
-              .showSnackBar(const SnackBar(content: Text(message)));
-        });
-      }
-    } catch (error) {
-      if (!mounted) return;
-      final message = 'Power action failed: $error';
-      setState(() {
-        _powerStatus = message;
-        _powerFailed = true;
-        if (thrusterTarget != null) _clearThrusterTarget();
-      });
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
-    } finally {
-      if (mounted) setState(() => _powerBusy = false);
-    }
-  }
-
-  Widget _powerPanel(bool pilot) => _ShipPowerPanel(
-    frame: widget.frame,
-    pilot: pilot,
-    actions: widget.actions,
-    loading: widget.loadingActions,
-    error: widget.actionError,
-    canTrigger: widget.onTriggerAutoAction != null,
-    onTrigger: _triggerPower,
-    busy: _powerBusy,
-    status: _powerStatus,
-    failed: _powerFailed,
-    thrusterPending: _thrusterTarget != null,
-  );
+  Widget _powerPanel(CompactPowerState power) => _ShipPowerPanel(power: power);
 
   Widget _flightPanel(
     TelemetryStreamResponse frame,
@@ -241,13 +135,34 @@ class _FlightTelemetryDashboardState extends State<FlightTelemetryDashboard> {
   Widget build(BuildContext context) {
     final frame = widget.frame;
     final actor = frame.hasActor() ? frame.actor : null;
-    final auto = widget.selectedMode == DashboardMode.auto;
     final autoPilot =
-        auto &&
+        widget.selectedMode == DashboardMode.auto &&
         actor?.hasState() == true &&
         actor!.state.locomotion ==
             ActorLocomotionState.ACTOR_LOCOMOTION_STATE_SEATED &&
         actor.state.crewRole == ActorCrewRole.ACTOR_CREW_ROLE_PILOT;
+    if (widget.powerState case final power?) {
+      return _buildDashboard(context, power, autoPilot);
+    }
+    return CompactPowerScope(
+      frame: frame,
+      pilot: autoPilot,
+      actions: widget.actions,
+      loading: widget.loadingActions,
+      error: widget.actionError,
+      onTrigger: widget.onTriggerAutoAction,
+      builder: (context, power) => _buildDashboard(context, power, autoPilot),
+    );
+  }
+
+  Widget _buildDashboard(
+    BuildContext context,
+    CompactPowerState power,
+    bool autoPilot,
+  ) {
+    final frame = widget.frame;
+    final actor = frame.hasActor() ? frame.actor : null;
+    final auto = widget.selectedMode == DashboardMode.auto;
     final vehicle = frame.hasVehicle() && frame.vehicle.hasState()
         ? frame.vehicle.state
         : null;
@@ -267,6 +182,7 @@ class _FlightTelemetryDashboardState extends State<FlightTelemetryDashboard> {
                 ? AutoStatusStrip(
                     frame: frame,
                     onOpenDesigner: widget.onOpenDesigner,
+                    showModeControls: widget.showModeControls,
                     onModeChanged: (mode) {
                       if (widget.onModeChanged != null) {
                         widget.onModeChanged!(mode);
@@ -281,6 +197,7 @@ class _FlightTelemetryDashboardState extends State<FlightTelemetryDashboard> {
                     onOpenFirstPerson: widget.onOpenFirstPerson,
                     onModeChanged: widget.onModeChanged,
                     selectedMode: widget.selectedMode,
+                    showModeControls: widget.showModeControls,
                   ),
           ),
           const SizedBox(height: 10),
@@ -441,13 +358,15 @@ class _FlightTelemetryDashboardState extends State<FlightTelemetryDashboard> {
                                             const SizedBox(height: 10),
                                             SizedBox(
                                               height: 112,
-                                              child: _powerPanel(autoPilot),
+                                              child: _powerPanel(power),
                                             ),
                                           ],
                                           if (autoPilot) ...[
                                             const SizedBox(height: 10),
                                             Expanded(
                                               child: AutoWeaponsPanel(
+                                                controller: widget
+                                                    .weaponSettingsController,
                                                 weapons: frame.hasWeapons()
                                                     ? frame.weapons
                                                     : null,
@@ -563,10 +482,7 @@ class _FlightTelemetryDashboardState extends State<FlightTelemetryDashboard> {
                           ),
                           if (auto) ...[
                             const SizedBox(height: 10),
-                            SizedBox(
-                              height: 112,
-                              child: _powerPanel(autoPilot),
-                            ),
+                            SizedBox(height: 112, child: _powerPanel(power)),
                           ],
                           if (autoPilot) ...[
                             const SizedBox(height: 10),
@@ -576,6 +492,7 @@ class _FlightTelemetryDashboardState extends State<FlightTelemetryDashboard> {
                                 220.0,
                               ),
                               child: AutoWeaponsPanel(
+                                controller: widget.weaponSettingsController,
                                 weapons: frame.hasWeapons()
                                     ? frame.weapons
                                     : null,
@@ -614,6 +531,7 @@ class _StatusStrip extends StatelessWidget {
     required this.onOpenFirstPerson,
     required this.onModeChanged,
     required this.selectedMode,
+    required this.showModeControls,
   });
 
   final TelemetryStreamResponse frame;
@@ -621,6 +539,7 @@ class _StatusStrip extends StatelessWidget {
   final VoidCallback? onOpenFirstPerson;
   final ValueChanged<DashboardMode>? onModeChanged;
   final DashboardMode selectedMode;
+  final bool showModeControls;
 
   @override
   Widget build(BuildContext context) {
@@ -675,31 +594,33 @@ class _StatusStrip extends StatelessWidget {
                   alignRight: true,
                 ),
               ],
-              const SizedBox(width: 12),
-              DashboardModeSwitch(
-                selected: selectedMode,
-                compact: constraints.maxWidth < 560,
-                onChanged: (mode) {
-                  if (onModeChanged != null) {
-                    onModeChanged!(mode);
-                  } else if (mode == DashboardMode.person) {
-                    onOpenFirstPerson?.call();
-                  }
-                },
-              ),
-              const SizedBox(width: 6),
-              Tooltip(
-                message: 'Open dashboard designer',
-                child: IconButton(
-                  visualDensity: VisualDensity.compact,
-                  onPressed: onOpenDesigner,
-                  icon: Icon(
-                    Icons.dashboard_customize,
-                    color: CockpitPalette.of(context).accent,
-                    size: 19,
+              if (showModeControls) ...[
+                const SizedBox(width: 12),
+                DashboardModeSwitch(
+                  selected: selectedMode,
+                  compact: constraints.maxWidth < 560,
+                  onChanged: (mode) {
+                    if (onModeChanged != null) {
+                      onModeChanged!(mode);
+                    } else if (mode == DashboardMode.person) {
+                      onOpenFirstPerson?.call();
+                    }
+                  },
+                ),
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: 'Open dashboard designer',
+                  child: IconButton(
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onOpenDesigner,
+                    icon: Icon(
+                      Icons.dashboard_customize,
+                      color: CockpitPalette.of(context).accent,
+                      size: 19,
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
           );
         },
@@ -933,48 +854,16 @@ class _CockpitPanel extends StatelessWidget {
   final bool shrinkWrap;
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      constraints: BoxConstraints(minHeight: minHeight),
-      decoration: BoxDecoration(
-        color: CockpitPalette.of(context).panel,
-        borderRadius: BorderRadius.circular(CockpitPalette.of(context).radius),
-        border: Border.all(color: CockpitPalette.of(context).border),
-      ),
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        mainAxisSize: shrinkWrap ? MainAxisSize.min : MainAxisSize.max,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 16, color: CockpitPalette.of(context).accent),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Tooltip(
-                  message: titleTooltip ?? '',
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: CockpitPalette.of(context).muted,
-                      fontSize: 10,
-                      letterSpacing: 1.4,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-              ),
-              ?navigation,
-            ],
-          ),
-          const SizedBox(height: 10),
-          if (shrinkWrap) child else Expanded(child: child),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AutoPanel(
+    title: title,
+    icon: icon,
+    trailing: navigation,
+    minHeight: minHeight,
+    titleTooltip: titleTooltip,
+    shrinkWrap: shrinkWrap,
+    cockpitStyle: true,
+    child: child,
+  );
 }
 
 class _FlightCorePanel extends StatelessWidget {
@@ -995,33 +884,11 @@ class _FlightCorePanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final speed = instruments?.hasSpeed() == true ? instruments!.speed : 0.0;
-    final altitude = instruments?.hasAltitude() == true
-        ? instruments!.altitude
-        : null;
     final heading = instruments?.hasHeading() == true
         ? instruments!.heading
         : null;
-    final vertical = instruments?.hasVerticalSpeedIndicator() == true
-        ? instruments!.verticalSpeedIndicator
-        : null;
-    final radarAltitude = instruments?.hasRadarAltitude() == true
-        ? instruments!.radarAltitude
-        : null;
-    final density = instruments?.hasAtmosphericDensity() == true
-        ? instruments!.atmosphericDensity
-        : null;
-    final gMeter = instruments?.hasGMeter() == true
-        ? instruments!.gMeter
-        : null;
-    final boost = instruments?.hasBoost() == true ? instruments!.boost : null;
     final vehicle = frame.hasVehicle() && frame.vehicle.hasState()
         ? frame.vehicle.state
-        : null;
-    final flight = vehicle?.hasFlight() == true ? vehicle!.flight : null;
-    final flightState = flight?.hasState() == true ? flight!.state : null;
-    final coupled =
-        flight?.hasSettings() == true && flight!.settings.hasIfcsCoupled()
-        ? flight.settings.ifcsCoupled
         : null;
     final name = vehicle?.name.trim() ?? '';
     final className = vehicle?.className.trim() ?? '';
@@ -1164,103 +1031,12 @@ class _FlightCorePanel extends StatelessWidget {
             ),
           LayoutBuilder(
             builder: (context, constraints) {
-              final altitudeTile = TelemetryMetricTile(
-                icon: Icons.flight,
-                label: 'ALTITUDE',
-                value: altitude == null
-                    ? '--'
-                    : '${altitude.toStringAsFixed(0)} m',
-              );
-              final radarTile = TelemetryMetricTile(
-                icon: Icons.height,
-                label: 'RADAR',
-                value: radarAltitude == null
-                    ? '--'
-                    : '${radarAltitude.toStringAsFixed(0)} m',
-              );
-              final verticalTile = TelemetryMetricTile(
-                icon: Icons.vertical_align_center,
-                label: 'V/SPEED',
-                value: vertical == null
-                    ? '--'
-                    : '${vertical.toStringAsFixed(1)} m/s',
-              );
-              final gMeterTile = TelemetryMetricTile(
-                icon: Icons.speed,
-                label: 'G-METER',
-                value: gMeter == null
-                    ? '--'
-                    : '${gMeter.current.toStringAsFixed(1)} G',
-              );
-              final boostTile = TelemetryMetricTile(
-                icon: Icons.rocket_launch,
-                label: 'BOOST',
-                value: boost == null
-                    ? '--'
-                    : boost.engaged
-                    ? '${(boost.output * 100).toStringAsFixed(0)}%'
-                    : 'IDLE',
-              );
-              final densityTile = TelemetryMetricTile(
-                icon: Icons.cloud,
-                label: 'ATMOS',
-                value: density == null
-                    ? '--'
-                    : '${density.toStringAsFixed(3)} kg/m3',
-              );
-              final tiles = showSystems
-                  ? [
-                      TelemetryMetricTile(
-                        icon: Icons.navigation,
-                        label: 'HEADING',
-                        value: heading == null
-                            ? '--'
-                            : heading.toStringAsFixed(0).padLeft(3, '0'),
-                      ),
-                      altitudeTile,
-                      radarTile,
-                      verticalTile,
-                      TelemetryMetricTile(
-                        icon: Icons.speed,
-                        label: 'VELOCITY',
-                        value: instruments?.hasSpeed() == true
-                            ? '${speed.toStringAsFixed(0)} m/s'
-                            : '--',
-                      ),
-                      gMeterTile,
-                      boostTile,
-                      densityTile,
-                      if (movePowerControls) ...[
-                        TelemetryMetricTile(
-                          icon: Icons.flight_land,
-                          label: 'LANDING',
-                          fitText: true,
-                          value: flightState == null
-                              ? '--'
-                              : flightState.isLanded
-                              ? 'LANDED'
-                              : 'IN FLIGHT',
-                        ),
-                        TelemetryMetricTile(
-                          icon: Icons.sync,
-                          label: 'FLIGHT MODE',
-                          fitText: true,
-                          value: coupled == null
-                              ? '--'
-                              : coupled.active
-                              ? 'COUPLED'
-                              : 'DECOUPLED',
-                        ),
-                      ],
-                    ]
-                  : [
-                      altitudeTile,
-                      radarTile,
-                      verticalTile,
-                      gMeterTile,
-                      boostTile,
-                      densityTile,
-                    ];
+              final tiles = [
+                for (final id in FlightInstrumentTile.controlIds)
+                  if ((showSystems || (id != 'heading' && id != 'speed')) &&
+                      (movePowerControls || !id.startsWith('flight-')))
+                    FlightInstrumentTile(controlId: id, frame: frame),
+              ];
               if (showSystems) {
                 return Column(
                   children: [
@@ -1322,6 +1098,169 @@ class _FlightSystemsContent extends StatelessWidget {
   }
 }
 
+List<(String, String, double?)> _shieldFaceReadings(VehicleState? vehicle) {
+  final faces = vehicle?.hasShields() == true
+      ? vehicle!.shields.faces
+      : <double>[];
+  return switch (faces.length) {
+    0 => [
+      ('FWD', 'Forward shield', null),
+      ('STBD', 'Starboard shield', null),
+      ('AFT', 'Aft shield', null),
+      ('PORT', 'Port shield', null),
+    ],
+    1 => [('BUBBLE', 'Bubble shield', faces[0].clamp(0.0, 1.0))],
+    2 => [
+      ('FWD', 'Forward shield', faces[0].clamp(0.0, 1.0)),
+      ('AFT', 'Aft shield', faces[1].clamp(0.0, 1.0)),
+    ],
+    4 => [
+      ('FWD', 'Forward shield', faces[0].clamp(0.0, 1.0)),
+      ('STBD', 'Starboard shield', faces[3].clamp(0.0, 1.0)),
+      ('AFT', 'Aft shield', faces[1].clamp(0.0, 1.0)),
+      ('PORT', 'Port shield', faces[2].clamp(0.0, 1.0)),
+    ],
+    _ => [
+      for (var index = 0; index < faces.length; index++)
+        (
+          'FACE ${index + 1}',
+          'Shield face ${index + 1}',
+          faces[index].clamp(0.0, 1.0),
+        ),
+    ],
+  };
+}
+
+Widget _compactSystemGauge(
+  String label,
+  String name,
+  double? value,
+  Color color,
+) => _CompactSystemReading(
+  label: label,
+  name: name,
+  value: value == null ? '--' : '${(value * 100).round()}%',
+  color: color,
+  progress: value,
+);
+
+/// One reusable Adapt systems reading or shield graphic.
+class CompactSystemControl extends StatelessWidget {
+  const CompactSystemControl({
+    super.key,
+    required this.controlId,
+    required this.vehicle,
+    this.graphicSize,
+  });
+
+  final String controlId;
+  final VehicleState? vehicle;
+  final double? graphicSize;
+
+  @override
+  Widget build(BuildContext context) {
+    const shieldColor = Color(0xFF55C8F2);
+    final faceReadings = _shieldFaceReadings(vehicle);
+    final faceCount = vehicle?.hasShields() == true
+        ? vehicle!.shields.faces.length
+        : 0;
+    if (controlId == 'system-shield-graphic') {
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          return _ShieldVisualization(
+            faces: switch (faceCount) {
+              0 || 1 || 2 || 4 => faceReadings,
+              _ => <(String, String, double?)>[],
+            },
+            color: CockpitPalette.of(context).telemetryColor(shieldColor),
+            size: graphicSize ?? math.min(110.0, constraints.maxWidth),
+          );
+        },
+      );
+    }
+    if (controlId.startsWith('system-face-')) {
+      final index = int.parse(controlId.substring('system-face-'.length)) - 1;
+      final (label, name, value) = index < faceReadings.length
+          ? faceReadings[index]
+          : ('FACE ${index + 1}', 'Shield face ${index + 1}', null);
+      return _compactSystemGauge(label, name, value, shieldColor);
+    }
+    final flight =
+        vehicle?.hasFlight() == true && vehicle!.flight.hasInstruments()
+        ? vehicle!.flight.instruments
+        : null;
+    final travel = vehicle?.hasQuantumTravel() == true
+        ? vehicle!.quantumTravel
+        : null;
+    final (label, name, value, color) = switch (controlId) {
+      'system-shield' => (
+        'SHLD',
+        'Shields',
+        vehicle?.hasShields() == true
+            ? vehicle!.shields.level.clamp(0.0, 1.0)
+            : null,
+        shieldColor,
+      ),
+      'system-hull' => (
+        'HULL',
+        'Hull',
+        vehicle?.hasHealth() == true ? vehicle!.health.clamp(0.0, 1.0) : null,
+        const Color(0xFFEF5A67),
+      ),
+      'system-hydrogen' => (
+        'H2',
+        'Hydrogen fuel',
+        flight?.hasHydrogenFuel() == true
+            ? flight!.hydrogenFuel.clamp(0.0, 1.0)
+            : null,
+        const Color(0xFF6CE5C1),
+      ),
+      'system-quantum-fuel' => (
+        'QT',
+        'Quantum fuel',
+        flight?.hasQuantumFuel() == true
+            ? flight!.quantumFuel.clamp(0.0, 1.0)
+            : null,
+        const Color(0xFF9A82FF),
+      ),
+      'system-boost' => (
+        'BOOST',
+        'Afterburner reserves',
+        flight?.hasBoost() == true
+            ? flight!.boost.reserves.clamp(0.0, 1.0)
+            : null,
+        const Color(0xFFFFA857),
+      ),
+      'system-spool' => (
+        'SPOOL',
+        'Quantum spool',
+        travel?.spoolRatio.clamp(0.0, 1.0),
+        const Color(0xFF9A82FF),
+      ),
+      'system-calibration' => (
+        'CAL',
+        'Quantum calibration',
+        travel?.calibrationRatio.clamp(0.0, 1.0),
+        const Color(0xFF9A82FF),
+      ),
+      _ => ('', '', null, shieldColor),
+    };
+    if (controlId == 'system-master') {
+      final mode = vehicle?.hasMasterMode() == true
+          ? telemetryEnumName(vehicle!.masterMode.mode)
+                .replaceAll('VEHICLE_MASTER_MODE_', '')
+          : 'UNAVAILABLE';
+      return _CompactSystemReading(
+        label: 'MASTER',
+        name: 'Master mode',
+        value: mode,
+        color: CockpitPalette.of(context).muted,
+      );
+    }
+    return _compactSystemGauge(label, name, value, color);
+  }
+}
+
 class _ShipSystemsPanel extends StatelessWidget {
   const _ShipSystemsPanel({required this.vehicle, this.compact = false});
 
@@ -1357,54 +1296,8 @@ class _ShipSystemsPanel extends StatelessWidget {
     final masterMode = vehicle?.hasMasterMode() == true
         ? telemetryEnumName(vehicle!.masterMode.mode)
         : 'UNAVAILABLE';
-    final travel = vehicle?.hasQuantumTravel() == true
-        ? vehicle!.quantumTravel
-        : null;
-
     if (compact) {
-      Widget gauge(String label, String name, double? value, Color color) {
-        return _CompactSystemReading(
-          label: label,
-          name: name,
-          value: value == null ? '--' : '${(value * 100).round()}%',
-          color: color,
-          progress: value,
-        );
-      }
-
-      const shieldColor = Color(0xFF55C8F2);
-      final faces = vehicle?.hasShields() == true
-          ? vehicle!.shields.faces
-          : <double>[];
-      final faceReadings = switch (faces.length) {
-        0 => <(String, String, double?)>[
-          ('FWD', 'Forward shield', null),
-          ('STBD', 'Starboard shield', null),
-          ('AFT', 'Aft shield', null),
-          ('PORT', 'Port shield', null),
-        ],
-        1 => <(String, String, double?)>[
-          ('BUBBLE', 'Bubble shield', faces[0].clamp(0.0, 1.0)),
-        ],
-        2 => <(String, String, double?)>[
-          ('FWD', 'Forward shield', faces[0].clamp(0.0, 1.0)),
-          ('AFT', 'Aft shield', faces[1].clamp(0.0, 1.0)),
-        ],
-        4 => <(String, String, double?)>[
-          ('FWD', 'Forward shield', faces[0].clamp(0.0, 1.0)),
-          ('STBD', 'Starboard shield', faces[3].clamp(0.0, 1.0)),
-          ('AFT', 'Aft shield', faces[1].clamp(0.0, 1.0)),
-          ('PORT', 'Port shield', faces[2].clamp(0.0, 1.0)),
-        ],
-        _ => <(String, String, double?)>[
-          for (var index = 0; index < faces.length; index++)
-            (
-              'FACE ${index + 1}',
-              'Shield face ${index + 1}',
-              faces[index].clamp(0.0, 1.0),
-            ),
-        ],
-      };
+      final faceReadings = _shieldFaceReadings(vehicle);
 
       return _CockpitPanel(
         title: 'SYSTEMS',
@@ -1412,56 +1305,34 @@ class _ShipSystemsPanel extends StatelessWidget {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final graphicWidth = math.min(110.0, constraints.maxWidth * 0.34);
-            final visualizedFaces = switch (faces.length) {
-              0 || 1 || 2 || 4 => faceReadings,
-              _ => <(String, String, double?)>[],
-            };
-            final graphic = _ShieldVisualization(
-              faces: visualizedFaces,
-              color: CockpitPalette.of(context).telemetryColor(shieldColor),
-              size: graphicWidth,
+            final graphic = CompactSystemControl(
+              controlId: 'system-shield-graphic',
+              vehicle: vehicle,
+              graphicSize: graphicWidth,
             );
+            Widget reading(String id) =>
+                CompactSystemControl(controlId: id, vehicle: vehicle);
             final left = Column(
               children: [
-                gauge('SHLD', 'Shields', shield, shieldColor),
+                reading('system-shield'),
                 for (final (label, name, value) in faceReadings)
-                  gauge(label, name, value, shieldColor),
-                gauge('HULL', 'Hull', health, const Color(0xFFEF5A67)),
+                  _compactSystemGauge(
+                    label,
+                    name,
+                    value,
+                    const Color(0xFF55C8F2),
+                  ),
+                reading('system-hull'),
               ],
             );
             final right = Column(
               children: [
-                gauge('H2', 'Hydrogen fuel', hydrogen, const Color(0xFF6CE5C1)),
-                gauge(
-                  'QT',
-                  'Quantum fuel',
-                  quantumFuel,
-                  const Color(0xFF9A82FF),
-                ),
-                gauge(
-                  'BOOST',
-                  'Afterburner reserves',
-                  afterburnerReserves,
-                  const Color(0xFFFFA857),
-                ),
-                _CompactSystemReading(
-                  label: 'MASTER',
-                  name: 'Master mode',
-                  value: masterMode.replaceAll('VEHICLE_MASTER_MODE_', ''),
-                  color: CockpitPalette.of(context).muted,
-                ),
-                gauge(
-                  'SPOOL',
-                  'Quantum spool',
-                  travel?.spoolRatio.clamp(0.0, 1.0),
-                  const Color(0xFF9A82FF),
-                ),
-                gauge(
-                  'CAL',
-                  'Quantum calibration',
-                  travel?.calibrationRatio.clamp(0.0, 1.0),
-                  const Color(0xFF9A82FF),
-                ),
+                reading('system-hydrogen'),
+                reading('system-quantum-fuel'),
+                reading('system-boost'),
+                reading('system-master'),
+                reading('system-spool'),
+                reading('system-calibration'),
               ],
             );
             final narrow = constraints.maxWidth < 220;
@@ -1742,7 +1613,9 @@ class _CompactSystemReading extends StatelessWidget {
         message: '$name: $value',
         child: ConstrainedBox(
           key: ValueKey('ship-system-$label'),
-          constraints: const BoxConstraints(minHeight: 28),
+          constraints: const BoxConstraints(
+            minHeight: dashboardCompactSystemHeight,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1797,154 +1670,34 @@ class _CompactSystemReading extends StatelessWidget {
 }
 
 class _ShipPowerPanel extends StatelessWidget {
-  const _ShipPowerPanel({
-    required this.frame,
-    required this.pilot,
-    required this.actions,
-    required this.loading,
-    required this.error,
-    required this.canTrigger,
-    required this.onTrigger,
-    required this.busy,
-    required this.status,
-    required this.failed,
-    required this.thrusterPending,
-  });
+  const _ShipPowerPanel({required this.power});
 
-  final TelemetryStreamResponse frame;
-  final bool pilot;
-  final List<TriggerableAction> actions;
-  final bool loading;
-  final String? error;
-  final bool canTrigger;
-  final Future<void> Function(TriggerableAction action, {bool? thrusterTarget})
-  onTrigger;
-  final bool busy;
-  final String? status;
-  final bool failed;
-  final bool thrusterPending;
+  final CompactPowerState power;
 
   @override
-  Widget build(BuildContext context) {
-    final vehicle = frame.hasVehicle() && frame.vehicle.hasState()
-        ? frame.vehicle.state
-        : null;
-    final power = vehicle?.hasPower() == true ? vehicle!.power : null;
-    return _CockpitPanel(
-      title: 'POWER',
-      icon: Icons.bolt,
-      navigation: status == null
-          ? null
-          : Tooltip(
-              message: status!,
-              child: Icon(
-                busy
-                    ? Icons.hourglass_empty
-                    : failed
-                    ? Icons.error_outline
-                    : Icons.check_circle_outline,
-                size: 15,
-                color: failed
-                    ? const Color(0xFFEF5A67)
-                    : CockpitPalette.of(context).accent,
+  Widget build(BuildContext context) => _CockpitPanel(
+    title: 'POWER',
+    icon: Icons.bolt,
+    navigation: power.status == null ? null : CompactPowerStatus(power: power),
+    child: LayoutBuilder(
+      builder: (context, constraints) {
+        const spacing = 4.0;
+        final width = (constraints.maxWidth - spacing * 4) / 5;
+        return Wrap(
+          spacing: spacing,
+          runSpacing: spacing,
+          children: [
+            for (final controlId in dashboardPowerControlIds)
+              SizedBox(
+                width: width,
+                height: dashboardCompactPowerHeight,
+                child: CompactPowerButton(controlId: controlId, power: power),
               ),
-            ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          const spacing = 4.0;
-          final width = (constraints.maxWidth - spacing * 4) / 5;
-          return Wrap(
-            spacing: spacing,
-            runSpacing: spacing,
-            children: [
-              for (final controlId in _autoPowerControls)
-                Builder(
-                  builder: (context) {
-                    final actionable =
-                        controlId == 'powerplants' ||
-                        controlId == 'engines' ||
-                        controlId == 'power-weapons' ||
-                        controlId == 'shield-generators';
-                    final targetOn = power == null
-                        ? null
-                        : controlId == 'powerplants'
-                        ? !power.powerplants
-                        : controlId == 'engines'
-                        ? !power.engines
-                        : controlId == 'power-weapons'
-                        ? !power.weapons
-                        : controlId == 'shield-generators'
-                        ? !(power.shieldGenerators && power.shieldEmitters)
-                        : null;
-                    final system = controlId == 'power-weapons'
-                        ? 'weapons'
-                        : 'shields';
-                    final actionName = targetOn == null
-                        ? null
-                        : controlId == 'powerplants'
-                        ? 'v_power_set_${targetOn ? 'on' : 'off'}'
-                        : controlId == 'engines'
-                        ? 'v_power_toggle_thrusters'
-                        : 'v_power_set_${system}_${targetOn ? 'on' : 'off'}';
-                    TriggerableAction? action;
-                    for (final candidate in actions) {
-                      if (candidate.actionName == actionName) {
-                        action = candidate;
-                        break;
-                      }
-                    }
-                    final available =
-                        actionable &&
-                        pilot &&
-                        power != null &&
-                        !loading &&
-                        error == null &&
-                        !busy &&
-                        (controlId != 'engines' || !thrusterPending) &&
-                        canTrigger &&
-                        action != null;
-                    final hint = !actionable
-                        ? null
-                        : error != null
-                        ? 'Action list failed: $error'
-                        : !available
-                        ? 'Power action unavailable'
-                        : controlId == 'powerplants'
-                        ? targetOn!
-                              ? 'Turn on ship power; some subsystems may remain off'
-                              : 'Turn off ship power and its subsystems'
-                        : controlId == 'shield-generators'
-                        ? 'Turn ${targetOn! ? 'on' : 'off'} shield generators and emitters'
-                        : controlId == 'engines'
-                        ? 'Turn ${targetOn! ? 'on' : 'off'} thruster power'
-                        : 'Turn ${targetOn! ? 'on' : 'off'} weapon power';
-                    return SizedBox(
-                      width: width,
-                      height: 26,
-                      child: VehicleControlCard(
-                        controlId: controlId,
-                        frame: frame,
-                        compactPower: true,
-                        compactPowerActionable: actionable,
-                        onCompactPowerPressed: available
-                            ? () => onTrigger(
-                                action!,
-                                thrusterTarget: controlId == 'engines'
-                                    ? targetOn
-                                    : null,
-                              )
-                            : null,
-                        compactPowerActionHint: hint,
-                      ),
-                    );
-                  },
-                ),
-            ],
-          );
-        },
-      ),
-    );
-  }
+          ],
+        );
+      },
+    ),
+  );
 }
 
 class _ShipSubsystemsPanel extends StatelessWidget {
@@ -1969,9 +1722,6 @@ class _ShipSubsystemsPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final annunciator = vehicle?.hasAnnunciators() == true
-        ? vehicle!.annunciators
-        : null;
     return _CockpitPanel(
       title: compact ? 'SUBSYSTEMS' : 'SHIP SUBSYSTEMS',
       icon: Icons.grid_view,
@@ -1988,13 +1738,10 @@ class _ShipSubsystemsPanel extends StatelessWidget {
                 SizedBox(
                   width: tileWidth,
                   height: tileHeight,
-                  child: _SubsystemIndicator(
-                    label: subsystem.$1,
-                    icon: subsystem.$2,
+                  child: CompactSubsystemControl(
+                    controlId: 'annunciator-${subsystem.$1.toLowerCase()}',
+                    vehicle: vehicle,
                     compact: compact,
-                    state: annunciator == null
-                        ? 'UNAVAILABLE'
-                        : subsystem.$3(annunciator),
                   ),
                 ),
             ],
@@ -2026,6 +1773,37 @@ class _ShipSubsystemsPanel extends StatelessWidget {
       telemetryEnumName(value.misl);
 }
 
+class CompactSubsystemControl extends StatelessWidget {
+  const CompactSubsystemControl({
+    super.key,
+    required this.controlId,
+    required this.vehicle,
+    this.compact = true,
+  });
+
+  final String controlId;
+  final VehicleState? vehicle;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final matches = _ShipSubsystemsPanel._subs.where(
+      (entry) => controlId == 'annunciator-${entry.$1.toLowerCase()}',
+    );
+    if (matches.isEmpty) throw ArgumentError.value(controlId, 'controlId');
+    final (label, icon, readState) = matches.single;
+    final annunciator = vehicle?.hasAnnunciators() == true
+        ? vehicle!.annunciators
+        : null;
+    return _SubsystemIndicator(
+      label: label,
+      icon: icon,
+      compact: compact,
+      state: annunciator == null ? 'UNAVAILABLE' : readState(annunciator),
+    );
+  }
+}
+
 class _SubsystemIndicator extends StatelessWidget {
   const _SubsystemIndicator({
     required this.label,
@@ -2054,7 +1832,7 @@ class _SubsystemIndicator extends StatelessWidget {
       ),
       final value when value.contains('OFF') => (
         palette.screenControls ? palette.muted : const Color(0xFF71858E),
-        palette.screenControls ? palette.background : const Color(0xFF18242A),
+        palette.background,
       ),
       final value when value.contains('NOMINAL') => (
         CockpitPalette.of(context).accent,
@@ -2062,12 +1840,9 @@ class _SubsystemIndicator extends StatelessWidget {
       ),
       'UNAVAILABLE' => (
         palette.screenControls ? palette.muted : const Color(0xFF71858E),
-        palette.screenControls ? palette.background : const Color(0xFF18242A),
+        palette.background,
       ),
-      _ => (
-        palette.telemetryColor(const Color(0xFF55C8F2)),
-        palette.screenControls ? palette.tile : const Color(0xFF12252D),
-      ),
+      _ => (palette.telemetryColor(const Color(0xFF55C8F2)), palette.tile),
     };
 
     return Tooltip(

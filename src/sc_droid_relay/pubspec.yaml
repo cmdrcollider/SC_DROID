@@ -1,7 +1,7 @@
 name: sc_droid_relay
 description: Windows telemetry relay for SC_DROID.
 publish_to: 'none'
-version: 0.0.2+1
+version: 0.0.3
 
 environment:
   sdk: ^3.14.3

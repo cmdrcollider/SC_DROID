@@ -108,7 +108,9 @@ class DashboardStatusCard extends StatelessWidget {
       color: color.withValues(alpha: 0.07),
       child: Container(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(
+            CockpitPalette.of(context).radius,
+          ),
           border: Border.all(color: color.withValues(alpha: 0.38)),
         ),
         padding: const EdgeInsets.all(8),

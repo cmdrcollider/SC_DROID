@@ -4,6 +4,7 @@ import '../../../generated/sc/game/telemetry/v1/api.pb.dart';
 import '../../../generated/sc/game/telemetry/v1/types.pb.dart';
 import 'dashboard_info_card.dart';
 import 'dashboard_control_metadata.dart';
+import 'auto_dashboard_panels.dart';
 import 'telemetry_shared_widgets.dart';
 import 'telemetry_vitals_widgets.dart';
 
@@ -23,6 +24,14 @@ class ActorControlCard extends StatelessWidget {
     final title = metadata.name;
     final icon = metadata.icon;
     final actor = frame.hasActor() ? frame.actor : null;
+    if (controlId == 'actor-uec' || controlId == 'actor-crime-stat') {
+      return AutoIdentityControl(controlId: controlId, actor: actor);
+    }
+    if (controlId == 'location' ||
+        controlId == 'jurisdiction' ||
+        controlId == 'armistice_zone') {
+      return AutoLocationControl(controlId: controlId, actor: actor);
+    }
     if (actor == null) {
       return TelemetryGaugeCard(
         title: title,
@@ -118,35 +127,6 @@ class ActorControlCard extends StatelessWidget {
           return TelemetryIntoxicationBar(level: vitals.intoxicationLevel);
         }
         break;
-      case 'location':
-        final location =
-            actor.state.hasLocation() &&
-                actor.state.location.hierarchy.isNotEmpty
-            ? actor.state.location.hierarchy.last.displayName
-            : 'Unavailable';
-        return DashboardInfoCard(title: title, icon: icon, value: location);
-      case 'jurisdiction':
-        final jurisdiction =
-            actor.state.hasLocation() && actor.state.location.hasJurisdiction()
-            ? actor.state.location.jurisdiction.displayName
-            : 'Unavailable';
-        return DashboardInfoCard(title: title, icon: icon, value: jurisdiction);
-      case 'armistice_zone':
-        final value = actor.state.hasLocation()
-            ? actor.state.location.armisticeZone
-                  ? 'Active'
-                  : 'Inactive'
-            : 'Unavailable';
-        return DashboardStatusCard(
-          title: title,
-          icon: icon,
-          value: value,
-          tone: actor.state.hasLocation() && actor.state.location.armisticeZone
-              ? DashboardStatusTone.positive
-              : value == 'Inactive'
-              ? DashboardStatusTone.inactive
-              : DashboardStatusTone.unavailable,
-        );
       case 'external_temperature':
         final environment = actor.environment;
         final value = environment.hasExternalTemperature()
@@ -190,12 +170,6 @@ class ActorControlCard extends StatelessWidget {
               ? 'Unavailable'
               : actor.state.seatName,
         );
-      case 'actor-uec':
-        return DashboardInfoCard(
-          title: title,
-          icon: icon,
-          value: actor.state.uecBalance.toString(),
-        );
       case 'actor-operator':
         return DashboardInfoCard(
           title: title,
@@ -203,12 +177,6 @@ class ActorControlCard extends StatelessWidget {
           value: actor.state.hasOperatorMode()
               ? actor.state.operatorMode.name
               : 'Unavailable',
-        );
-      case 'actor-crime-stat':
-        return DashboardInfoCard(
-          title: title,
-          icon: icon,
-          value: actor.state.crimeStat.toString(),
         );
       case 'actor-player-name':
         return DashboardInfoCard(
